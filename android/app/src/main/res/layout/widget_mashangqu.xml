@@ -39,8 +39,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="待取快递"
-                android:textSize="10sp"
+                android:text="码上取"
+                android:textSize="12sp"
+                android:textStyle="bold"
                 android:textColor="#38424F"
                 android:includeFontPadding="false" />
 

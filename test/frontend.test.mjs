@@ -59,6 +59,8 @@ async function seed() {
 
 const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
 const appJs = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
+// app.js 依赖 window.MSQParser（离线解析），测试里要按 index.html 的顺序先加载
+const parserJs = fs.readFileSync(path.join(PUBLIC_DIR, 'parser.js'), 'utf8');
 const cssText = fs.readFileSync(path.join(PUBLIC_DIR, 'style.css'), 'utf8');
 
 function createAppDom(preseedToken) {
@@ -78,6 +80,23 @@ function createAppDom(preseedToken) {
         static requestPermission() { return Promise.resolve('denied'); }
       };
       window.confirm = () => true;
+
+      /*
+       * uiConfirm 用的是页面内玻璃弹窗，不会触发 window.confirm。
+       * 测试里没有真人点击，这里监听 DOM 变化自动点「确定」，
+       * 让删除、导入等需要确认的流程能自动走完。
+       */
+      window.addEventListener('DOMContentLoaded', () => {
+        const obs = new window.MutationObserver(() => {
+          const ov = window.document.querySelector('#confirmOverlay');
+          const ok = window.document.querySelector('#confirmOk');
+          if (ov && !ov.hidden && ok) {
+            // 自动点确认（等价于用户点「确定」）
+            ok.click();
+          }
+        });
+        obs.observe(window.document.body, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
+      });
       window.document.execCommand = () => true;
       window.addEventListener('error', (e) => errors.push(String(e.message || e.error)));
       window.addEventListener('unhandledrejection', (e) => errors.push('unhandledrejection: ' + String(e.reason)));
@@ -92,6 +111,11 @@ function createAppDom(preseedToken) {
 }
 
 async function loadApp(dom) {
+  // 顺序与 index.html 一致：parser.js 先，app.js 后
+  const ps = dom.window.document.createElement('script');
+  ps.textContent = parserJs;
+  dom.window.document.body.appendChild(ps);
+
   const script = dom.window.document.createElement('script');
   script.textContent = appJs;
   dom.window.document.body.appendChild(script);

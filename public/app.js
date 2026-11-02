@@ -216,6 +216,65 @@ function writeQueue(arr) {
 
 function queueLength() { return readQueue().length; }
 
+/* ---------- 本地状态层（离线优先） ---------- */
+
+/*
+ * 设置与识别规则单独持久化。
+ * 这样即使包裹缓存被同步覆盖，设置和规则也不会丢。
+ */
+const SETTINGS_KEY = 'msq_settings_v1';
+const RULES_KEY = 'msq_rules_v1';
+
+const DEFAULT_SETTINGS = { defaultExpiryDays: 3 };
+
+function readSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const d = JSON.parse(raw);
+    return { ...DEFAULT_SETTINGS, ...(d && typeof d === 'object' ? d : {}) };
+  } catch (e) { return { ...DEFAULT_SETTINGS }; }
+}
+
+function writeSettings(s) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) { /* 忽略 */ }
+  state.settings = { ...DEFAULT_SETTINGS, ...s };
+}
+
+function readRules() {
+  try {
+    const raw = localStorage.getItem(RULES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+
+function writeRules(arr) {
+  try { localStorage.setItem(RULES_KEY, JSON.stringify(arr)); } catch (e) { /* 忽略 */ }
+}
+
+/** 本地追加一条识别规则，返回新规则对象 */
+function addRuleLocally(rule) {
+  const list = readRules();
+  const item = {
+    ...rule,
+    id: 'r_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    createdAt: new Date().toISOString(),
+    matched: 0,
+  };
+  list.unshift(item);
+  writeRules(list);
+  return item;
+}
+
+function removeRuleLocally(id) {
+  const list = readRules().filter((r) => r.id !== id);
+  writeRules(list);
+  return list;
+}
+
+
+
 /**
  * 入队一个待同步操作（同一条记录的状态改动只保留最后一次）。
  *
@@ -347,6 +406,12 @@ function saveCache(items, stores, stats) {
   } catch (e) { /* 配额满忽略 */ }
 }
 
+/** 取全量包裹（不受当前筛选影响），供导出与统计使用 */
+function allCachedItems() {
+  const cached = readCache();
+  return (cached && cached.items) || state.items;
+}
+
 /**
  * 把当前内存状态写回缓存。
  *
@@ -374,7 +439,13 @@ function readCache() {
 function applyCacheToState() {
   const cached = readCache();
   if (!cached) return false;
-  state.items = cached.items || [];
+
+  /*
+   * 必须走 filterLocally，不能直接铺全量。
+   * 否则启动时待取页会混入已取记录、门店筛选也会失效。
+   * 缓存里存的是全量，显示用的永远是筛选后的子集。
+   */
+  state.items = filterLocally(cached.items || []);
   state.stores = cached.stores || [];
   state.stats = cached.stats || state.stats;
   return true;
@@ -426,14 +497,21 @@ function renderOfflineBar() {
   const el = $('#offlineBar');
   if (!el) return;
   const pending = queueLength();
-  if (!offlineMode && pending === 0) { el.hidden = true; return; }
+
+  /*
+   * 只保留两件必须告知的事：
+   *   1. 有待同步项（离线期间改过数据）
+   *   2. 联网且正在上传
+   *
+   * 纯「离线模式 · 正在显示本地缓存」不再显示：
+   * 离线是常态用法，每次打开都顶一条黄色横幅很吵，
+   * 顶栏的连接状态圆点已经表达了这个信息。
+   */
+  if (pending === 0) { el.hidden = true; return; }
+
   el.hidden = false;
   if (offlineMode) {
-    // 局域网 http 下 SW 不可用，刷新页面就进不来，明确提示用户别关页面
-    const warn = swAvailable() ? '' : '（勿关闭或刷新本页）';
-    el.textContent = pending > 0
-      ? '📴 离线模式 · ' + pending + ' 项待同步，联网后自动上传' + warn
-      : '📴 离线模式 · 正在显示本地缓存' + warn;
+    el.textContent = '📴 ' + pending + ' 项改动待同步，联网后自动上传';
     el.className = 'offline-bar warn';
   } else {
     el.textContent = '🔄 正在同步 ' + pending + ' 项…';
@@ -456,12 +534,26 @@ function renderOfflineBar() {
  *                            否则后续对该记录的改/删会打在假 id 上而 404
  */
 async function mutate(path, method, body, op, localId) {
+  /*
+   * 已确认离线：直接入队，不发任何请求。
+   *
+   * 这是四个离线 bug 的共同根因：
+   * 原先不管在不在线都先发 api()，离线时要等 fetch 失败
+   * （局域网不通通常几秒，超时可达 30 秒）才入队返回。
+   * 于是所有写操作都「延迟好久才生效」，期间界面还是旧状态，
+   * 表现为：左滑取件卡片留空、恢复待取无反应、添加不成功。
+   */
+  if (isOffline()) {
+    enqueue({ op: op || method.toLowerCase(), path, method, body, localId });
+    return { ok: true, queued: true };
+  }
+
   try {
     const data = await api(path, { method, body });
     return { ok: true, data };
   } catch (err) {
     if (err.unauthorized) throw err;
-    // 网络层失败（无 status 说明没到服务端）→ 入队
+    // 网络层失败（无 status 说明没到服务端）→ 入队并切离线
     if (!err.status) {
       enqueue({ op: op || method.toLowerCase(), path, method, body, localId });
       setOffline(true);
@@ -481,6 +573,100 @@ function recalcStats() {
   state.stats.pending = pending;
   state.stats.picked = picked;
 }
+
+/**
+ * 更新一条记录的状态（离线用）。
+ *
+ * 必须同时改两处：
+ *   1. 缓存里的全量列表（否则切页面后数据错乱）
+ *   2. 当前显示的子集 state.items
+ *
+ * 然后按筛选条件重算 state.items 并重绘，
+ * 这样卡片会真正从列表里移除、下面的卡片上移。
+ */
+function patchItemLocally(id, patch) {
+  // 1. 改缓存全量
+  const cached = readCache();
+  if (cached && Array.isArray(cached.items)) {
+    const target = cached.items.find((x) => x.id === id);
+    if (target) Object.assign(target, patch);
+    // 用全量重算统计，避免子集算错
+    let pending = 0, picked = 0;
+    for (const it of cached.items) {
+      if (it.status === 'picked') picked += 1; else pending += 1;
+    }
+    cached.stats = { ...(cached.stats || {}), pending, picked };
+    saveCache(cached.items, cached.stores, cached.stats);
+    state.stats = cached.stats;
+  }
+
+  // 2. 同步当前子集
+  const it = state.items.find((x) => x.id === id);
+  if (it) Object.assign(it, patch);
+
+  // 3. 按当前筛选重算显示列表：卡片会真正移出视口
+  const latest = readCache();
+  state.items = latest ? filterLocally(latest.items || []) : state.items;
+  recalcStats();
+  renderAll();
+}
+
+/**
+ * 从本地移除一条记录（离线删除用）。逻辑同上，但改的是删除。
+ */
+function removeItemLocally(id) {
+  const cached = readCache();
+  if (cached && Array.isArray(cached.items)) {
+    cached.items = cached.items.filter((x) => x.id !== id);
+    let pending = 0, picked = 0;
+    for (const it of cached.items) {
+      if (it.status === 'picked') picked += 1; else pending += 1;
+    }
+    cached.stats = { ...(cached.stats || {}), pending, picked };
+    saveCache(cached.items, cached.stores, cached.stats);
+    state.stats = cached.stats;
+  }
+  state.items = state.items.filter((x) => x.id !== id);
+  recalcStats();
+  renderAll();
+}
+
+/**
+ * 向本地新增记录（离线新增用），id 用调用方给的临时 id。
+ */
+function addItemLocally(item) {
+  const cached = readCache();
+  const items = (cached && cached.items) ? [...cached.items] : [...state.items];
+  items.unshift(item);
+
+  let pending = 0, picked = 0;
+  for (const it of items) {
+    if (it.status === 'picked') picked += 1; else pending += 1;
+  }
+  const stats = { ...((cached && cached.stats) || state.stats), pending, picked };
+  const stores = rebuildStores(items);
+
+  saveCache(items, stores, stats);
+  state.stores = stores;
+  state.stats = stats;
+  state.items = filterLocally(items);
+  renderAll();
+}
+
+/** 按包裹列表重建门店分类 */
+function rebuildStores(items) {
+  const map = new Map();
+  for (const it of items) {
+    const name = it.store || '未指定门店';
+    const e = map.get(name) || { store: name, total: 0, pending: 0 };
+    e.total += 1;
+    if (it.status !== 'picked') e.pending += 1;
+    map.set(name, e);
+  }
+  return [...map.values()];
+}
+
+
 
 /**
  * 服务器连通性探测。
@@ -511,12 +697,68 @@ async function probeServer() {
 
 /* ---------- 数据加载 ---------- */
 /**
+ * 按当前筛选条件在本地过滤，供离线模式使用。
+ *
+ * 服务端 applyFilters 的等价实现，规则保持一致：
+ *   status  status !== 'all' 时按状态过滤
+ *   store   按门店名精确匹配
+ *   q       在单号/取件码/门店/快递公司/平台/原文里模糊搜索
+ *   sort    expiresAt 按到期时间升序，其余按到达时间倒序
+ */
+function filterLocally(items) {
+  let list = [...items];
+  const f = state.filter;
+
+  if (f.status && f.status !== 'all') {
+    list = list.filter((p) => p.status === f.status);
+  }
+  if (f.store) {
+    list = list.filter((p) => (p.store || '未指定门店') === f.store);
+  }
+  const q = (f.q || '').trim().toLowerCase();
+  if (q) {
+    list = list.filter((p) =>
+      [p.tracking, p.code, p.store, p.carrier, p.platform, p.raw]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }
+
+  const sort = f.sort || 'arrivedAt';
+  list.sort((a, b) => {
+    if (sort === 'expiresAt') {
+      return new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime();
+    }
+    return new Date(b.arrivedAt || b.createdAt).getTime() -
+           new Date(a.arrivedAt || a.createdAt).getTime();
+  });
+  return list;
+}
+
+/**
  * 按当前筛选条件拉取数据。
  *
  * 注意：这里不再重放离线队列。重放统一由 syncNow() 负责，
  * 两处都做会导致重复上传、以及「拉取覆盖本地未上传改动」的问题。
  */
 async function loadAll({ silent = false } = {}) {
+  /*
+   * 已确认离线：直接本地筛选，不发请求。
+   * 否则每次切标签都要等一次超时才出结果。
+   */
+  if (isOffline()) {
+    const cached = readCache();
+    if (cached) {
+      state.items = filterLocally(cached.items || []);
+      state.stores = cached.stores || [];
+      state.stats = cached.stats || state.stats;
+      recalcStats();
+      renderAll();
+      return;
+    }
+    // 无缓存才继续走网络（首次使用连服务器的情况）
+  }
+
   const params = new URLSearchParams();
   if (state.filter.status) params.set('status', state.filter.status);
   if (state.filter.store) params.set('store', state.filter.store);
@@ -534,14 +776,20 @@ async function loadAll({ silent = false } = {}) {
     setOffline(true);
     const cached = readCache();
     if (cached) {
-      state.items = cached.items || [];
+      /*
+       * 关键：必须按当前筛选条件本地过滤。
+       * 直接把全部缓存铺进去的话，离线时点「待取 / 已取 / 门店」
+       * 都看不到变化，像是标签失效了。
+       * 门店与统计仍取缓存的全量，因为筛选栏要展示所有门店。
+       */
+      state.items = filterLocally(cached.items || []);
       state.stores = cached.stores || [];
       state.stats = cached.stats || state.stats;
       renderAll();
-      if (!silent) toast('📴 已断网，显示本地缓存');
+      /* 离线切换静默：顶栏圆点已表达状态 */
     } else {
       renderAll();
-      if (!silent) toast('📴 已断网，且无本地缓存');
+      if (!silent) toast('📴 无网络且无本地数据');
     }
     return;
   }
@@ -944,13 +1192,12 @@ async function pickPackage(p) {
     const r = await mutate('/packages/' + p.id, 'PATCH', { status: 'picked' }, 'patch');
     toast(r.queued ? '已取走 🎉（离线，联网后同步）' : '已取走 🎉');
     if (r.queued) {
-      // 离线：本地先行更新，界面立即反映
-      const it = state.items.find((x) => x.id === p.id);
-      if (it) { it.status = 'picked'; it.pickedAt = new Date().toISOString(); }
-      state.stats.pending = Math.max(0, (state.stats.pending || 1) - 1);
-      state.stats.picked = (state.stats.picked || 0) + 1;
-      renderAll();
-      saveCache(state.items, state.stores, state.stats);
+      /*
+       * 离线：改缓存全量 + 重算筛选后的列表。
+       * 原先直接改 state.items 再 saveCache，会把「筛选后的子集」
+       * 当成全量写回，导致切页面后数据错乱、卡片留空。
+       */
+      patchItemLocally(p.id, { status: 'picked', pickedAt: new Date().toISOString() });
       return;
     }
     await loadAll();
@@ -980,6 +1227,59 @@ function closeSheets() {
 }
 
 /* ---------- 登录 ---------- */
+
+/**
+ * 页面内确认框，替代原生 confirm()。
+ *
+ * 为什么不用 confirm：
+ * WebView 的原生对话框标题会显示「网址为 file:/// 的网页显示」，
+ * 与液态玻璃 UI 完全不搭，用户也觉得突兀。
+ * 这里用页面自己的玻璃弹窗，样式与登录框一致。
+ *
+ * @returns {Promise<boolean>} 用户是否确认
+ */
+function uiConfirm(message, title = '确认') {
+  return new Promise((resolve) => {
+    const overlay = $('#confirmOverlay');
+    const okBtn = $('#confirmOk');
+    const cancelBtn = $('#confirmCancel');
+    if (!overlay || !okBtn || !cancelBtn) {
+      // 兜底：结构缺失时退回原生
+      resolve(window.confirm(message));
+      return;
+    }
+
+    $('#confirmTitle').textContent = title;
+    $('#confirmMsg').textContent = message;
+    overlay.hidden = false;
+
+    const cleanup = (result) => {
+      overlay.hidden = true;
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      overlay.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      resolve(result);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    // 点遮罩空白处视为取消
+    const onBackdrop = (e) => { if (e.target === overlay) cleanup(false); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') cleanup(false);
+      else if (e.key === 'Enter') cleanup(true);
+    };
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    overlay.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
+
+    // 焦点给「确定」，方便键盘操作
+    setTimeout(() => okBtn.focus(), 50);
+  });
+}
+
 function showLogin(msg) {
   $('#loginOverlay').hidden = false;
   if (msg) { $('#loginError').textContent = msg; $('#loginError').hidden = false; }
@@ -1095,8 +1395,7 @@ async function saveEditInfo() {
 
   const r = await mutate('/packages/' + p.id, 'PATCH', patch, 'patch');
   if (r.queued) {
-    Object.assign(p, patch);
-    saveCache(state.items, state.stores, state.stats);
+    patchItemLocally(p.id, patch);
     toast('已保存修改（离线，联网后同步）');
   } else {
     Object.assign(p, r.data.item);
@@ -1183,9 +1482,7 @@ async function saveEditNote() {
   try {
     const r = await mutate('/packages/' + p.id, 'PATCH', { note, photo: editPhotoData }, 'patch');
     if (r.queued) {
-      p.note = note;
-      p.photo = editPhotoData;
-      saveCache(state.items, state.stores, state.stats);
+      patchItemLocally(p.id, { note, photo: editPhotoData });
       toast('备注已保存（离线，联网后同步）');
     } else {
       toast('备注已保存');
@@ -1269,7 +1566,7 @@ async function saveManual() {
       // 离线：本地插入一条临时记录（pendingId 标记，联网重放后由服务端记录取代）
       const now = new Date().toISOString();
       const days = body.expiresDays || state.settings.defaultExpiryDays || 3;
-      state.items.unshift({
+      addItemLocally({
         id: localId,
         store: body.store, code: body.code, carrier: body.carrier,
         tracking: body.tracking, platform: body.platform, note: body.note,
@@ -1277,9 +1574,6 @@ async function saveManual() {
         expiresAt: new Date(Date.now() + days * DAY).toISOString(),
         source: 'manual-offline', raw: '', pendingId: true,
       });
-      state.stats.pending = (state.stats.pending || 0) + 1;
-      renderAll();
-      saveCache(state.items, state.stores, state.stats);
       toast('✅ 已添加（离线，联网后同步）：' + body.code);
     } else {
       toast('✅ 已添加：' + body.code);
@@ -1292,14 +1586,61 @@ async function saveManual() {
   }
 }
 
+/**
+ * 本地解析短信文本（离线用）。
+ *
+ * 与服务端 /api/parse 走同一个 parser.js，输出字段保持一致，
+ * 差别只是自定义规则取本地缓存而非服务端规则库。
+ */
+function parseLocally(text) {
+  /*
+   * 用挂在 window 上的解析器，不用动态 import()：
+   * App 以 file:// 加载页面，import() 会被 CORS 拦掉，
+   * 而普通 script 早已把 MSQParser 载入全局。
+   *
+   * 自定义规则读本地存储：教学保存的规则离线也能立即生效。
+   */
+  const p = window.MSQParser;
+  if (!p) throw new Error('解析器未加载');
+  const rules = readRules();
+  return p.parseTextLines(text, rules.length ? rules : null).map((r) => ({
+    ok: r.ok,
+    reason: r.reason,
+    platform: r.platform,
+    carrier: r.carrier,
+    tracking: r.tracking,
+    code: r.code,
+    store: r.store,
+    arrivedAt: r.arrivedAt,
+    ruleId: r.ruleId,
+    line: r.line,
+  }));
+}
+
 /* ---------- 批量粘贴 ---------- */
 async function parseBatch() {
   const text = $('#batchText').value;
   if (!text.trim()) { toast('请先粘贴短信内容'); return; }
-  // 解析依赖服务端规则库，断网时无法预览
-  if (isOffline()) { toast('📴 离线状态无法解析，请先联网'); return; }
-  const data = await api('/parse', { method: 'POST', body: { text } });
-  state.batchResults = data.results || [];
+
+  /*
+   * 离线也能解析：parser.js 已打包进前端，纯正则无网络依赖。
+   * 联网时仍优先用服务端，以便命中最新的自定义规则库。
+   */
+  let results;
+  if (isOffline()) {
+    results = parseLocally(text);
+  } else {
+    try {
+      const data = await api('/parse', { method: 'POST', body: { text } });
+      results = data.results || [];
+    } catch (err) {
+      if (err.unauthorized) throw err;
+      // 服务端不可达：退回本地解析，不至于完全用不了
+      setOffline(true);
+      results = parseLocally(text);
+    }
+  }
+  state.batchResults = results;
   const okCount = state.batchResults.filter((r) => r.ok).length;
   const wrap = $('#batchPreview');
   wrap.innerHTML = state.batchResults.map((r, i) => {
@@ -1344,7 +1685,7 @@ async function confirmBatch() {
     const now = new Date().toISOString();
     const days = state.settings.defaultExpiryDays || 3;
     for (const it of items) {
-      state.items.unshift({
+      addItemLocally({
         id: it.__localId,
         store: it.store || '', code: it.code, carrier: it.carrier || '',
         tracking: it.tracking || '', platform: it.platform || '', note: '',
@@ -1354,9 +1695,6 @@ async function confirmBatch() {
         source: it.source || 'sms-paste', raw: it.raw || '', pendingId: true,
       });
     }
-    recalcStats();
-    renderAll();
-    saveCache(state.items, state.stores, state.stats);
     toast('✅ 已添加 ' + items.length + ' 条（离线，联网后同步）');
     return;
   }
@@ -1375,25 +1713,48 @@ function openTeach(line) {
   openSheet('sheetTeach');
 }
 
+/**
+ * 保存一条教学规则。
+ *
+ * 完全本地：规则存在 localStorage，离线也能教、也能立即用于解析。
+ * 联网时再顺带把规则推给服务端，让其他设备同步到。
+ */
 async function teachSave() {
   const sample = $('#teachSample').value.trim();
   const code = $('#teachCode').value.trim();
   const store = $('#teachStore').value.trim();
   if (!sample || !code) { $('#teachResult').textContent = '请填写取件码'; return; }
-  $('#teachResult').textContent = '验证中…';
-  try {
-    const data = await api('/rules', { method: 'POST', body: { sample, code, store } });
-    $('#teachResult').textContent = '✅ 已记住：' + (data.rule.codeBefore || '开头') + '『取件码』' + (data.rule.codeAfter || '结尾');
-    toast('已记住这类短信格式 🎓');
-  } catch (e) {
-    $('#teachResult').textContent = '❌ ' + e.message;
+
+  const P = window.MSQParser;
+  if (!P) { $('#teachResult').textContent = '❌ 解析器未加载'; return; }
+
+  const rule = P.buildCustomRule(sample, code, store);
+  if (!rule) {
+    $('#teachResult').textContent = '❌ 取件码需出现在原文中';
+    return;
+  }
+
+  // 本地立即生效
+  const saved = addRuleLocally(rule);
+  $('#teachResult').textContent =
+    '✅ 已记住：' + (saved.codeBefore || '开头') + '『取件码』' + (saved.codeAfter || '结尾');
+  toast('已记住这类短信格式 🎓');
+  renderRules();
+
+  // 联网时同步给服务端（失败不影响本地）
+  if (!isOffline()) {
+    api('/rules', { method: 'POST', body: { sample, code, store } })
+      .catch(() => { /* 服务端不可达则仅保留本地 */ });
   }
 }
 
+/**
+ * 渲染自定义规则列表。
+ * 直接读本地，不再依赖服务端，离线也能看到已有规则。
+ */
 async function renderRules() {
   const wrap = $('#rulesList');
-  let rules = [];
-  try { rules = (await api('/rules')).rules || []; } catch (e) { wrap.innerHTML = ''; return; }
+  const rules = readRules();
   if (!rules.length) {
     wrap.innerHTML = '<span class="muted">暂无自定义规则</span>';
     return;
@@ -1430,25 +1791,50 @@ function renderStoresManage() {
   ).join('');
 }
 
+/**
+ * 删除驿站（连同其下全部包裹）。
+ *
+ * 离线也能用：直接改本地数据并落盘，同时入队等联网重放。
+ * 只有「同步取件码」需要网络，管理操作不该被拦。
+ */
 async function deleteStoreByName(name) {
-  if (isOffline()) { toast('📴 驿站管理需要联网，请先连接服务器'); return; }
   const n = (state.stores || []).find((s) => s.store === name);
   const count = n ? n.total : 0;
-  if (!confirm('确定删除驿站「' + name + '」及其全部 ' + count + ' 条包裹记录吗？此操作不可恢复。')) return;
-  await api('/stores', { method: 'DELETE', body: { store: name } });
-  toast('已删除「' + name + '」' + count + ' 条包裹');
-  await loadAll();
-  renderStoresManage();
+  if (!(await uiConfirm('删除驿站「' + name + '」及其全部 ' + count + ' 条包裹记录？\n此操作不可恢复。', '删除驿站'))) return;
+
+  // 本地先行：移除该门店的全部包裹
+  state.items = state.items.filter((p) => (p.store || '未指定门店') !== name);
+  recalcStats();
+  persistState();
+
+  const r = await mutate('/stores', 'DELETE', { store: name }, 'store-delete');
+  toast('已删除「' + name + '」' + count + ' 条包裹' + (r.queued ? '（离线，联网后同步）' : ''));
+
+  if (!r.queued) await loadAll({ silent: true });
+  else { renderAll(); renderStoresManage(); }
 }
 
+/**
+ * 驿站改名（同名包裹自动合并）。
+ * 同样本地优先，离线可用。
+ */
 async function renameStorePrompt(oldName) {
-  if (isOffline()) { toast('📴 驿站管理需要联网，请先连接服务器'); return; }
   const newName = prompt('把「' + oldName + '」改名为（同名包裹会合并）：', oldName);
   if (!newName || newName.trim() === '' || newName.trim() === oldName) return;
-  await api('/stores/rename', { method: 'POST', body: { from: oldName, to: newName.trim() } });
-  toast('已改名并合并');
-  await loadAll();
-  renderStoresManage();
+  const to = newName.trim();
+
+  // 本地先行：把所有该门店的包裹改名并合并
+  let changed = 0;
+  for (const p of state.items) {
+    if ((p.store || '未指定门店') === oldName) { p.store = to; changed += 1; }
+  }
+  persistState();
+
+  const r = await mutate('/stores/rename', 'POST', { from: oldName, to }, 'store-rename');
+  toast('已改名并合并 ' + changed + ' 条' + (r.queued ? '（离线，联网后同步）' : ''));
+
+  if (!r.queued) await loadAll({ silent: true });
+  else { renderAll(); renderStoresManage(); }
 }
 
 /* ---------- 设置 ---------- */
@@ -1466,9 +1852,13 @@ async function openSettings() {
   // 而不是卡在请求上让按钮看起来「没反应」。
   openSheet('sheetSettings');
 
-  const cfg = await api('/config').catch(() => ({ settings: {} }));
-  state.settings = cfg.settings || state.settings;
-  state.lanUrl = pickLanUrl(cfg);
+  /*
+   * 设置读本地，不再依赖服务端：离线也能看到并修改有效天数。
+   * 局域网地址只有在联网时才能拿到，失败就退回当前页面地址。
+   */
+  state.settings = readSettings();
+  const cfg = isOffline() ? {} : await api('/config').catch(() => ({}));
+  state.lanUrl = cfg.lanUrls ? pickLanUrl(cfg) : (cfg.lanUrl || location.origin);
   $('#setUrl').textContent = state.lanUrl || (isNativeShell() ? apiBase() || '未配置' : '');
   $('#setToken').textContent = state.token;
   $('#setExpiry').value = state.settings.defaultExpiryDays || 3;
@@ -1479,36 +1869,110 @@ async function openSettings() {
   if (editBtn) editBtn.hidden = !isNativeShell();
 }
 
+/**
+ * 保存设置。
+ * 本地立即生效并持久化；联网时顺带同步给服务端。
+ */
 async function saveSettings() {
   const v = Number($('#setExpiry').value);
   if (!(v >= 1 && v <= 30)) { toast('有效天数需在 1~30 之间'); return; }
-  const data = await api('/settings', { method: 'POST', body: { defaultExpiryDays: v } });
-  state.settings = data.settings;
+
+  writeSettings({ ...readSettings(), defaultExpiryDays: v });
   toast('设置已保存');
-  await loadAll();
+
+  if (!isOffline()) {
+    api('/settings', { method: 'POST', body: { defaultExpiryDays: v } })
+      .catch(() => { /* 服务端不可达则仅保留本地 */ });
+  }
 }
 
+/**
+ * 导出备份。
+ *
+ * 完全本地：直接用当前内存数据生成 JSON，不依赖服务端，
+ * 离线也能备份。格式与服务端 /api/export 保持一致，
+ * 因此导出的文件既能本地导入，也能上传到服务端恢复。
+ */
 function exportData() {
-  api('/export').then((data) => {
+  try {
+    const cached = readCache();
+    // 导出全量：缓存里存的是完整列表，state.items 可能被筛选过
+    const all = (cached && cached.items) || state.items;
+    const data = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: readSettings(),
+      rules: readRules(),
+      packages: all,
+    };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'mashangqu-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-    toast('备份已导出');
-  }).catch((e) => toast('导出失败：' + e.message));
+    toast('备份已导出（' + all.length + ' 条）');
+  } catch (e) {
+    toast('导出失败：' + e.message);
+  }
 }
 
+/**
+ * 导入备份。
+ *
+ * 本地直接替换数据并落盘，离线可用。
+ * 联网时再把整包推给服务端，让其他设备也能拿到。
+ */
 async function importData(file) {
   try {
     const text = await file.text();
     const data = JSON.parse(text);
     if (!data || !Array.isArray(data.packages)) throw new Error('格式不正确');
-    if (!confirm('导入将替换当前全部数据（原数据会自动备份到服务端 data 目录），确定继续？')) return;
-    const result = await api('/import', { method: 'POST', body: { data } });
-    toast('✅ 已导入 ' + result.count + ' 条记录');
-    await loadAll();
+    if (!(await uiConfirm('导入将替换当前全部数据，确定继续？', '导入备份'))) return;
+
+    // 本地替换：补齐服务端导入时会生成的字段
+    const now = new Date().toISOString();
+    const items = data.packages.map((p, i) => ({
+      id: p.id || ('imp_' + Date.now().toString(36) + i),
+      store: String(p.store || '').trim(),
+      code: String(p.code || '').trim(),
+      carrier: String(p.carrier || '').trim(),
+      tracking: String(p.tracking || '').trim(),
+      platform: String(p.platform || '导入').trim(),
+      status: p.status === 'picked' ? 'picked' : 'pending',
+      createdAt: p.createdAt || now,
+      arrivedAt: p.arrivedAt || p.createdAt || now,
+      expiresAt: p.expiresAt || now,
+      pickedAt: p.pickedAt || null,
+      source: p.source || 'import',
+      raw: p.raw || '',
+      note: p.note || '',
+      photo: p.photo || '',
+    }));
+
+    state.items = items;
+    // 门店列表按导入数据重建
+    const names = [...new Set(items.map((i) => i.store || '未指定门店'))];
+    state.stores = names.map((n) => ({
+      store: n,
+      total: items.filter((i) => (i.store || '未指定门店') === n).length,
+      pending: items.filter((i) => (i.store || '未指定门店') === n && i.status === 'pending').length,
+    }));
+    recalcStats();
+    persistState();
+
+    if (data.settings) writeSettings(data.settings);
+    if (Array.isArray(data.rules)) writeRules(data.rules);
+
+    renderAll();
+    renderRules();
+    toast('✅ 已导入 ' + items.length + ' 条记录');
+
+    // 联网时同步到服务端（失败不影响本地已导入的数据）
+    if (!isOffline()) {
+      api('/import', { method: 'POST', body: { data } })
+        .catch(() => { /* 忽略：本地已生效 */ });
+    }
   } catch (e) {
     toast('导入失败：' + e.message);
   }
@@ -1635,9 +2099,13 @@ function bindEvents() {
       chipPressTarget = null;
       const entry = (state.stores || []).find((s) => s.store === name);
       const count = entry ? entry.total : 0;
-      if (confirm('删除驿站「' + name + '」及其 ' + count + ' 条包裹记录？此操作不可恢复。')) {
-        deleteStoreByName(name).catch((err) => toast(err.message));
-      }
+      // setTimeout 回调不是 async，用 then 承接确认结果
+      uiConfirm(
+        '删除驿站「' + name + '」及其 ' + count + ' 条包裹记录？\n此操作不可恢复。',
+        '删除驿站'
+      ).then((ok) => {
+        if (ok) deleteStoreByName(name).catch((err) => toast(err.message));
+      });
     }, 550);
   });
   $('#storeChips').addEventListener('pointerup', () => { if (chipPressTimer) { clearTimeout(chipPressTimer); chipPressTimer = null; } chipPressTarget = null; });
@@ -1704,11 +2172,10 @@ function bindEvents() {
     try {
       const r = await mutate('/packages/' + p.id, 'PATCH', { status: next }, 'patch');
       if (r.queued) {
-        p.status = next;
-        p.pickedAt = next === 'picked' ? new Date().toISOString() : null;
-        recalcStats();
-        saveCache(state.items, state.stores, state.stats);
-        renderAll();
+        patchItemLocally(p.id, {
+          status: next,
+          pickedAt: next === 'picked' ? new Date().toISOString() : null,
+        });
       }
       closeSheets();
       toast((next === 'picked' ? '已标记取走 🎉' : '已恢复待取') + (r.queued ? '（离线，联网后同步）' : ''));
@@ -1722,15 +2189,11 @@ function bindEvents() {
   $('#dDelete').addEventListener('click', async () => {
     const p = state.selected;
     if (!p) return;
-    if (!confirm('确定删除 ' + p.code + ' 这条记录？')) return;
+    if (!(await uiConfirm('删除取件码「' + p.code + '」这条记录？\n此操作不可恢复。', '删除记录'))) return;
     try {
       const r = await mutate('/packages/' + p.id, 'DELETE', undefined, 'delete');
       if (r.queued) {
-        // 离线删除：本地先行移除
-        state.items = state.items.filter((x) => x.id !== p.id);
-        recalcStats();
-        saveCache(state.items, state.stores, state.stats);
-        renderAll();
+        removeItemLocally(p.id);
       }
       closeSheets();
       toast('已删除' + (r.queued ? '（离线，联网后同步）' : ''));
@@ -1788,10 +2251,18 @@ function bindEvents() {
   $('#rulesList').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-delrule]');
     if (!btn) return;
-    if (!confirm('删除这条识别规则？')) return;
-    await api('/rules/' + btn.dataset.delrule, { method: 'DELETE' });
+    if (!(await uiConfirm('删除这条识别规则？', '删除规则'))) return;
+    /*
+     * 本地先在列表中移除；联网时再通知服务端删除。
+     * 离线删除同样生效，符合「除同步外都本地」的定位。
+     */
+    removeRuleLocally(btn.dataset.delrule);
     toast('已删除规则');
     renderRules();
+    if (!isOffline()) {
+      api('/rules/' + btn.dataset.delrule, { method: 'DELETE' })
+        .catch(() => { /* 服务端不可达则仅本地删除 */ });
+    }
   });
 
   // 设置
@@ -1878,6 +2349,8 @@ function registerSW() {
  */
 (async function init() {
   applyTheme(currentTheme());
+  // 设置与规则先取本地，保证离线时也按用户配置工作
+  state.settings = readSettings();
   bindEvents();
 
   // 网络开关变化：恢复时后台补同步，断网时只更新界面状态
@@ -1902,7 +2375,7 @@ function registerSW() {
   // App 外壳里没填服务地址：纯本地模式，加载完就结束
   if (!hasTarget) {
     if (hasCache) {
-      toast('未连接服务器，正在显示本地数据');
+      /* 静默：首次无服务地址时也会显示界面 */
     } else {
       toast('未配置服务地址，点顶部按钮设置');
     }
@@ -1911,7 +2384,7 @@ function registerSW() {
 
   // 没有口令但有缓存：也先把数据展示出来，口令问题在同步时才处理
   if (!state.token && hasCache) {
-    toast('显示本地数据，联网同步需输入口令');
+    /* 静默：无口令时也能正常浏览数据 */
     syncNow({ quiet: true });
     return;
   }

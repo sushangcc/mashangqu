@@ -49,6 +49,11 @@
     -->
     <div id="expiryBanner" class="expiry-banner" hidden></div>
     <div id="offlineBar" class="offline-bar" hidden></div>
+    <!--
+      门店筛选在上，待取/已取在下（按用户要求交换了顺序）。
+      先选门店再选状态，符合「我要看某个驿站的待取」这个常见路径。
+    -->
+    <div id="storeChips" class="chips"></div>
     <nav id="statusTabs" class="tabs">
       <button data-status="pending" class="tab active">待取 <span id="tabPending"></span></button>
       <button data-status="picked" class="tab">已取</button>
@@ -60,7 +65,6 @@
       <button data-sort="arrivedAt" class="sort-btn active">最新到货</button>
       <button data-sort="expiresAt" class="sort-btn">即将到期</button>
     </div>
-    <div id="storeChips" class="chips"></div>
   </header>
 
   <main id="listWrap">
@@ -195,6 +199,22 @@
     <button id="btnLogin" class="btn-primary">进入</button>
     <p id="loginError" class="login-error" hidden></p>
     <p class="muted">口令在服务端 <code>data/token.txt</code> 中，可点"显示"核对后重试。</p>
+  </div>
+</div>
+
+<!--
+  通用确认框。
+  替代原生 confirm()：WebView 原生对话框会在标题显示「网址为 file:/// 的网页显示」，
+  与玻璃 UI 不协调。这里用页面内的玻璃弹窗，样式统一。
+-->
+<div id="confirmOverlay" class="overlay" hidden>
+  <div class="sheet center">
+    <h2 id="confirmTitle">确认</h2>
+    <p id="confirmMsg" class="confirm-msg"></p>
+    <div class="confirm-actions">
+      <button id="confirmCancel" class="btn-outline">取消</button>
+      <button id="confirmOk" class="btn-primary">确定</button>
+    </div>
   </div>
 </div>
 
@@ -399,6 +419,7 @@
 <div id="backdrop" class="backdrop" hidden></div>
 <div id="toastWrap"></div>
 
-<script src="./app.js?v=3"></script>
+<script src="./parser.js?v=1"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>

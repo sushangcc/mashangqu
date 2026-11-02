@@ -475,7 +475,9 @@ html::before {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 10px 2px 2px;
+  /* 门店行已移到待取/已取上方，上边距收小、下边距留出与 tabs 的间隙 */
+  padding: 6px 2px 0;
+  margin-bottom: 2px;
   scrollbar-width: none;
 }
 .chips::-webkit-scrollbar { display: none; }
@@ -807,6 +809,26 @@ html::before {
   to   { transform: scale(1); opacity: 1; }
 }
 .sheet.center h2 { margin: 0; font-size: 17px; }
+
+/* 确认框：替代原生 confirm，保持玻璃风格统一 */
+.confirm-msg {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+  word-break: break-word;
+}
+.confirm-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+.confirm-actions button {
+  flex: 1;
+  padding: 11px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
 
 .pwd-row { display: flex; gap: 8px; align-items: center; }
 .pwd-row input { flex: 1; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 11px 12px; font-size: 15px; outline: none; box-shadow: var(--glass-sheen); transition: border-color .2s ease, box-shadow .2s ease; }
