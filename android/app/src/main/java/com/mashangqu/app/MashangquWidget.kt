@@ -11,21 +11,34 @@ import android.widget.RemoteViews
 import kotlin.concurrent.thread
 
 /**
- * 2×2 桌面小组件：显示待取快递数 + 两个驿站快捷入口。
+ * 2×2 桌面小组件：显示待取快递数 + 菜鸟/拼多多快捷入口。
  *
  * 设计说明：
  * - 玻璃拟态用 XML 里的半透明白色圆角背景实现（RemoteViews 不支持实时模糊，
  *   这是 Android 桌面小组件的硬限制，只能用「半透明 + 描边 + 阴影」模拟）；
- * - 主区域点击 → 打开 App；
- * - 底部两个小按钮 → 跳转到 `store` 筛选视图（深链到 MainActivity，带 store 参数）。
- *
- * 重要：本工程在本环境无法编译（缺 gradlew / Android SDK / JDK 17），
- * 以下代码未经编译验证，需在 Android Studio 中实际构建确认。
+ * - 主区域 / 数字点击 → 打开本 App；
+ * - 底部「菜鸟」「多多」两个按钮 → 直接启动对应第三方 App 的启动入口
+ *   （不是跳到本 App 的筛选页——用户要的是取件时直接进驿站 App）。
+ *   未安装对应 App 时回退为打开本 App，避免点击无响应。
  */
 class MashangquWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
-        for (id in ids) mgr.updateAppWidget(id, buildViews(context))
+        for (id in ids) {
+            // 打印系统实际分配给的尺寸，用于确定正方形边长该写多少 dp
+            val opt = mgr.getAppWidgetOptions(id)
+            val minW = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            val minH = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+            val maxW = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
+            val maxH = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+            val density = context.resources.displayMetrics.density
+            android.util.Log.i(
+                "MSQ_WIDGET",
+                "id=$id  min=${minW}x${minH}dp  max=${maxW}x${maxH}dp  density=$density  " +
+                    "px=${(minW * density).toInt()}x${(minH * density).toInt()}"
+            )
+            mgr.updateAppWidget(id, buildViews(context))
+        }
         // 顺带刷新一次数据
         refreshAsync(context)
     }
@@ -37,6 +50,29 @@ class MashangquWidget : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "com.mashangqu.app.WIDGET_REFRESH"
+
+        const val PKG_CAINIAO = "com.cainiao.wireless"
+        const val PKG_PINDUODUO = "com.xunmeng.pinduoduo"
+
+        /*
+         * 跳转策略（均经 adb 实机验证）。
+         *
+         * 拼多多取快递页：
+         *   URL   https://m.pinduoduo.net/mdkd/package
+         *   Component  com.xunmeng.pinduoduo/.ui.activity.MainFrameActivity
+         *
+         *   关键：必须同时指定 data 与 component。
+         *   - 只给 data（裸 URL）→ 被浏览器抢走
+         *   - 只给 setPackage → unable to resolve（App 未注册该 https 链接）
+         *   - data + component → 成功进入「取快递」页，直接显示取件码
+         *
+         * 菜鸟：取件页 PickUpActivity 未导出，外部无法启动（已双重验证）。
+         *   打开 App 首页即可，首页直接显示取件码。
+         */
+        const val URL_PDD_PACKAGE = "https://m.pinduoduo.net/mdkd/package"
+        const val CLS_PDD_MAIN = "com.xunmeng.pinduoduo.ui.activity.MainFrameActivity"
+        const val URI_CAINIAO_PICKUP = "guoguo://go/pickup_page_native"
+        const val URI_PDD_OPEN = "pddopen://"
 
         /** 供 MainActivity 在数据变化后主动刷新所有小组件实例 */
         fun updateAll(context: Context) {
@@ -110,14 +146,8 @@ class MashangquWidget : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widgetRoot, openApp)
             views.setOnClickPendingIntent(R.id.widgetCount, openApp)
 
-            // 菜鸟驿站按钮 → 打开 App 并筛选该门店
-            views.setOnClickPendingIntent(
-                R.id.widgetCainiao, storeIntent(context, "菜鸟", 101)
-            )
-            // 多多买菜按钮 → 打开 App 并筛选该门店
-            views.setOnClickPendingIntent(
-                R.id.widgetDuoduo, storeIntent(context, "多多", 102)
-            )
+            views.setOnClickPendingIntent(R.id.widgetCainiao, cainiaoIntent(context, 101))
+            views.setOnClickPendingIntent(R.id.widgetDuoduo, pddPackageIntent(context, 102))
 
             // 长按/右上角刷新（部分启动器支持，作为补充）
             views.setOnClickPendingIntent(
@@ -132,12 +162,52 @@ class MashangquWidget : AppWidgetProvider() {
             return views
         }
 
-        /** 深链：打开 App 并按门店关键词筛选 */
-        private fun storeIntent(context: Context, keyword: String, requestCode: Int): PendingIntent {
-            val intent = Intent(context, MainActivity::class.java)
-                .setData(Uri.parse("mashangqu://open?store=" + Uri.encode(keyword)))
+        /**
+         * 拼多多：打开「取快递」页（显示取件码）。
+         *
+         * 必须显式指定 component，只给 URL 或只给 package 都不行：
+         *   - 裸 URL           → 被浏览器（夸克）抢走
+         *   - setPackage       → unable to resolve，App 未注册该 https 链接
+         *   - data + component → 成功，实测直接落在取快递页
+         *
+         * 用 ComponentName 构造而非 Class.forName，避免目标 App 未安装时崩溃。
+         */
+        private fun pddPackageIntent(context: Context, requestCode: Int): PendingIntent {
+            val component = ComponentName(PKG_PINDUODUO, CLS_PDD_MAIN)
+
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(URL_PDD_PACKAGE))
+                .setComponent(component)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra("filter_store_keyword", keyword)
+
+            // 目标 App 未安装时组件不存在，回退到本 App，避免点击无响应
+            if (context.packageManager.resolveActivity(intent, 0) == null) {
+                return PendingIntent.getActivity(
+                    context, requestCode,
+                    Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            return PendingIntent.getActivity(
+                context, requestCode, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        /**
+         * 菜鸟：打开 App 首页。
+         *
+         * 取件页 PickUpActivity 未导出，外部应用无法启动
+         * （adb uid 2000 与 run-as 均被 SecurityException 拒绝）。
+         * 实测菜鸟首页会直接显示取件码，因此打开首页即可满足取件需求。
+         */
+        private fun cainiaoIntent(context: Context, requestCode: Int): PendingIntent {
+            val intent = context.packageManager.getLaunchIntentForPackage(PKG_CAINIAO)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                ?: Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
             return PendingIntent.getActivity(
                 context, requestCode, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

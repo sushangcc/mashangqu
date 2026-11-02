@@ -1,99 +1,136 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  2×2 桌面小组件布局（玻璃拟态）
+    2×2 桌面小组件：通透白色液态玻璃。
 
-  说明：RemoteViews 只支持有限控件（FrameLayout / LinearLayout / TextView / ImageView 等），
-  且不支持 backdrop-filter 实时模糊 —— 这是 Android 桌面小组件的系统限制。
-  玻璃质感通过「半透明白底 + 细描边 + 圆角 + 阴影」模拟。
+    视觉取向（按用户反馈）：
+      不要黑色底，保持通透，能看清壁纸。
+
+    文字可读性：
+      深色字 + 强白色光晕。光晕把字的轮廓撑开，
+      即使壁纸偏暗透上来，字形依然清晰。这比加黑底更通透。
+
+    尺寸（系统实测）：
+      OPTION_APPWIDGET_MIN_WIDTH/HEIGHT = 158 × 186 dp（密度 3.25）
+      格子为竖长条，正方形边长取较短边 158dp，居中显示。
+
+    RemoteViews 限制：不支持自定义 View、不支持实时背景模糊。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widgetRoot"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@drawable/widget_bg_glass"
-    android:padding="14dp">
+    android:layout_height="match_parent">
 
-    <!-- 顶部：刷新钮 -->
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="end">
-
-        <ImageView
-            android:id="@+id/widgetRefresh"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:src="@drawable/ic_widget_refresh"
-            android:contentDescription="刷新"
-            android:alpha="0.55" />
-    </LinearLayout>
-
-    <!-- 中部：待取数 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_width="158dp"
+        android:layout_height="158dp"
+        android:layout_gravity="center"
         android:orientation="vertical"
-        android:gravity="center">
+        android:background="@drawable/widget_bg_glass"
+        android:padding="14dp">
 
-        <TextView
-            android:id="@+id/widgetCount"
-            android:layout_width="wrap_content"
+        <!-- 顶部行：左侧标题，右侧刷新 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="—"
-            android:textSize="44sp"
-            android:textStyle="bold"
-            android:textColor="#16202B"
-            android:includeFontPadding="false" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
-        <TextView
-            android:id="@+id/widgetHint"
-            android:layout_width="wrap_content"
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="待取快递"
+                android:textSize="10sp"
+                android:textColor="#1F2833"
+                android:includeFontPadding="false" />
+
+            <ImageView
+                android:id="@+id/widgetRefresh"
+                android:layout_width="13dp"
+                android:layout_height="13dp"
+                android:src="@drawable/ic_widget_refresh"
+                android:contentDescription="刷新"
+                android:alpha="0.55" />
+        </LinearLayout>
+
+        <!-- 中部：大号待取数字 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/widgetCount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="—"
+                android:textSize="46sp"
+                android:textStyle="bold"
+                android:textColor="#000000"
+                android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="16" />
+
+            <TextView
+                android:id="@+id/widgetHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="个包裹在等你"
+                android:textSize="9sp"
+                android:textColor="#111820"
+                android:includeFontPadding="false"
+                android:shadowColor="#F2FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="10" />
+        </LinearLayout>
+
+        <!-- 底部：两个入口，玻璃小药丸 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="个待取快递"
-            android:textSize="12sp"
-            android:textColor="#6B7887"
-            android:layout_marginTop="2dp" />
+            android:orientation="horizontal"
+            android:baselineAligned="false">
+
+            <TextView
+                android:id="@+id/widgetCainiao"
+                android:layout_width="0dp"
+                android:layout_height="28dp"
+                android:layout_weight="1"
+                android:text="菜鸟 0"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:textColor="#000000"
+                android:gravity="center"
+                android:background="@drawable/widget_bg_pill"
+                android:layout_marginEnd="3dp"
+                android:shadowColor="#E6FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="7" />
+
+            <TextView
+                android:id="@+id/widgetDuoduo"
+                android:layout_width="0dp"
+                android:layout_height="28dp"
+                android:layout_weight="1"
+                android:text="多多 0"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:textColor="#000000"
+                android:gravity="center"
+                android:background="@drawable/widget_bg_pill"
+                android:layout_marginStart="3dp"
+                android:shadowColor="#E6FFFFFF"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="7" />
+        </LinearLayout>
+
     </LinearLayout>
 
-    <!-- 底部：两个驿站快捷入口 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:baselineAligned="false">
-
-        <TextView
-            android:id="@+id/widgetCainiao"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="菜鸟 0"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:textColor="#16202B"
-            android:gravity="center"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:layout_marginEnd="4dp"
-            android:background="@drawable/widget_bg_pill" />
-
-        <TextView
-            android:id="@+id/widgetDuoduo"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="多多 0"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:textColor="#16202B"
-            android:gravity="center"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/widget_bg_pill" />
-    </LinearLayout>
-
-</LinearLayout>
+</FrameLayout>

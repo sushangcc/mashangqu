@@ -340,6 +340,27 @@ html::before {
   background: var(--glass-raised);
   white-space: nowrap;
 }
+
+/* 配置服务地址：仅 App 外壳内、未配置或连不上时出现，与连接状态并排 */
+.cfg-server-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  color: var(--accent, #4F6BED);
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-raised);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform .12s ease, opacity .12s ease;
+}
+.cfg-server-btn:active {
+  transform: scale(.94);
+  opacity: .8;
+}
+.cfg-server-btn[hidden] { display: none !important; }
 .conn-dot {
   width: 6px;
   height: 6px;

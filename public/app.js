@@ -256,6 +256,24 @@ function renderConnState() {
     txt.textContent = '在线';
     wrap.title = '已连接服务器';
   }
+  renderCfgServerBtn();
+}
+
+/**
+ * 「配置服务地址」入口。
+ *
+ * 只在 App 外壳（file://）里出现，且满足任一条件：
+ *   - 尚未配置服务地址
+ *   - 已配置但连不上（填错了、服务器没开）
+ * 浏览器访问时页面与 API 同源，不需要这个入口，始终隐藏。
+ *
+ * 这样「填错了」也能随时改，不会出现找不到入口的死角。
+ */
+function renderCfgServerBtn() {
+  const btn = $('#btnCfgServer');
+  if (!btn) return;
+  const need = isNativeShell() && (!apiBase() || offlineMode);
+  btn.hidden = !need;
 }
 
 /** 离线提示条 */
@@ -1118,14 +1136,21 @@ function pickLanUrl(cfg) {
 }
 
 async function openSettings() {
+  // 先打开面板，再取数据：连不上服务器时也能进入设置改地址，
+  // 而不是卡在请求上让按钮看起来「没反应」。
+  openSheet('sheetSettings');
+
   const cfg = await api('/config').catch(() => ({ settings: {} }));
   state.settings = cfg.settings || state.settings;
   state.lanUrl = pickLanUrl(cfg);
-  $('#setUrl').textContent = state.lanUrl;
+  $('#setUrl').textContent = state.lanUrl || (isNativeShell() ? apiBase() || '未配置' : '');
   $('#setToken').textContent = state.token;
   $('#setExpiry').value = state.settings.defaultExpiryDays || 3;
   renderRules();
-  openSheet('sheetSettings');
+
+  // 「修改地址」只在 App 外壳内出现
+  const editBtn = $('#btnEditServer');
+  if (editBtn) editBtn.hidden = !isNativeShell();
 }
 
 async function saveSettings() {
@@ -1203,6 +1228,26 @@ function bindEvents() {
     }
   });
   $('#btnSettings').addEventListener('click', () => openSettings().catch((e) => toast(e.message)));
+
+  // 配置服务地址：调用原生设置对话框（App 外壳内才存在该桥接）
+  $('#btnCfgServer').addEventListener('click', () => {
+    const bridge = window.__MASHANGQU_NATIVE__;
+    if (bridge && typeof bridge.openSettings === 'function') {
+      bridge.openSettings();
+    } else {
+      toast('请在 App 内设置服务地址');
+    }
+  });
+
+  // 设置页内的「修改地址」，同样打开原生对话框
+  $('#btnEditServer').addEventListener('click', () => {
+    const bridge = window.__MASHANGQU_NATIVE__;
+    if (bridge && typeof bridge.openSettings === 'function') {
+      bridge.openSettings();
+    } else {
+      toast('此处仅在 App 内可用');
+    }
+  });
   $('#btnStoresManage').addEventListener('click', () => openStoresManage().catch((e) => toast(e.message)));
   $('#btnCopyUrlProfile').addEventListener('click', () => copyWithToast(state.lanUrl || location.origin, '服务地址'));
 

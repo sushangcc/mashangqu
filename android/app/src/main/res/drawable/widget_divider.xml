@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    水痕分隔线：中间淡、两端透明的横向渐变。
+    用来在数字区与按钮区之间做一道「水滴滑过」的柔和分界，
+    比实线更接近液态玻璃的观感。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:type="linear"
+        android:angle="0"
+        android:startColor="#00FFFFFF"
+        android:centerColor="#4DFFFFFF"
+        android:endColor="#00FFFFFF" />
+</shape>

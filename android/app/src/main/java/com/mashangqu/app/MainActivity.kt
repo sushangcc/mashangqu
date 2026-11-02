@@ -48,7 +48,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var webView: WebView
-    private lateinit var statusBar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,6 +56,65 @@ class MainActivity : AppCompatActivity() {
         buildUi()
         handleWidgetIntent(intent)
         requestPermissions()
+        // 启动时自检一次并写日志，便于用 adb logcat 确认深链是否可用
+        runDeepLinkDiagnostics()
+    }
+
+    /**
+     * 深链能力自检，结果打到 logcat（tag: MSQ_DEEPLINK）。
+     *
+     * 目的：确认 Android 11+ 的包可见性是否已放开、深链能否被本应用解析。
+     * adb shell 调用受 uid 限制，只有应用自身调用才反映真实能力。
+     */
+    private fun runDeepLinkDiagnostics() {
+        val tag = "MSQ_DEEPLINK"
+        fun probe(label: String, uri: String) {
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val r = packageManager.resolveActivity(intent, 0)
+            val target = r?.activityInfo?.let { it.packageName + "/" + it.name } ?: "null"
+            android.util.Log.i(tag, "$label  uri=$uri  resolved=$target")
+        }
+
+        probe("cainiao_pickup", MashangquWidget.URI_CAINIAO_PICKUP)
+        probe("pdd_open", MashangquWidget.URI_PDD_OPEN)
+
+        // 菜鸟的外部路由 Activity，尝试几种常见参数形式
+        probe("cainiao_startapp_bare", "cainiao://startapp")
+        probe("cainiao_startapp_go", "cainiao://startapp?url=guoguo%3A%2F%2Fgo%2Fpickup_page_native")
+        probe("cainiao_startapp_page", "cainiao://startapp?page=pickup")
+        probe("guoguo_http", "guoguo://go/pickup_page")
+        probe("guoguo_pickup_simple", "guoguo://pickup")
+        probe("guoguo_home", "guoguo://go/homepage")
+        probe("cainiao_scheme", "cainiao://go/pickup_page_native")
+
+        for (pkg in listOf(MashangquWidget.PKG_CAINIAO, MashangquWidget.PKG_PINDUODUO)) {
+            val li = packageManager.getLaunchIntentForPackage(pkg)
+            android.util.Log.i(tag, "launchIntent  pkg=$pkg  ${li?.component ?: "null"}")
+        }
+        android.util.Log.i(tag, "diagnostics done")
+    }
+
+    /**
+     * 实测菜鸟取件页深链能否被本应用启动。
+     * 启动时不自动调用（会打断用户），只在设置里点按钮触发。
+     */
+    private fun tryOpenCainiaoPickup() {
+        val tag = "MSQ_DEEPLINK"
+        val uri = MashangquWidget.URI_CAINIAO_PICKUP
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri))
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            android.util.Log.i(tag, "START_CAINIAO_PICKUP  no-exception")
+            toast("已尝试跳转，看是否进入菜鸟取件页")
+        } catch (e: Exception) {
+            android.util.Log.i(tag, "START_CAINIAO_PICKUP  ${e.javaClass.simpleName}: ${e.message}")
+            toast("跳转失败：" + (e.message ?: e.javaClass.simpleName))
+        }
     }
 
     /**
@@ -120,25 +178,15 @@ class MainActivity : AppCompatActivity() {
     // ================= UI =================
 
     private fun buildUi() {
+        /*
+         * 界面完全由 WebView 内的网页提供，不再叠加原生提示条。
+         * 「配置服务地址」入口已做进网页顶栏（连接状态左侧），
+         * 与整体视觉一致，且填错地址时也能随时再次进入修改。
+         */
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFFEEF1F5.toInt())
         }
-
-        // 顶部状态条：未配置时提示，配置后隐藏（网页版自带顶栏）
-        statusBar = TextView(this).apply {
-            text = "未配置服务地址，正在显示本地页面（点此设置）"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0xFF4F6BED.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(8))
-            visibility = View.GONE
-            setOnClickListener { showSettingsDialog() }
-        }
-        root.addView(statusBar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
 
         webView = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -150,7 +198,6 @@ class MainActivity : AppCompatActivity() {
         root.addView(webView)
 
         setContentView(root)
-        updateStatusBar()
     }
 
     private fun configureWebView() {
@@ -254,12 +301,6 @@ class MainActivity : AppCompatActivity() {
             target += "#store=" + android.net.Uri.encode(storeKeyword)
         }
         webView.loadUrl(target)
-        updateStatusBar()
-    }
-
-    private fun updateStatusBar() {
-        val configured = (prefs.getString("base_url", "") ?: "").isNotBlank()
-        statusBar.visibility = if (configured) View.GONE else View.VISIBLE
     }
 
     // ================= 设置对话框 =================
@@ -316,6 +357,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         root.addView(testBtn)
+
+        /*
+         * 深链实测按钮：直接尝试打开菜鸟取件页，结果写入 logcat。
+         */
+        val deepTestBtn = Button(this).apply {
+            text = "测试：直接打开菜鸟取件页"
+            setOnClickListener { tryOpenCainiaoPickup() }
+        }
+        root.addView(deepTestBtn)
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("设置")

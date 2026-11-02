@@ -8,13 +8,13 @@
 
     <!-- 圆形箭头 -->
     <path
-        android:strokeColor="#16202B"
+        android:strokeColor="#2B3644"
         android:strokeWidth="2"
         android:strokeLineCap="round"
         android:fillColor="#00000000"
         android:pathData="M20,12 a8,8 0 1,1 -2.34,-5.66" />
     <!-- 箭头尖 -->
     <path
-        android:fillColor="#16202B"
+        android:fillColor="#2B3644"
         android:pathData="M20,3 L20,8 L15,8 Z" />
 </vector>

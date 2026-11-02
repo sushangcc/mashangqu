@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 拼多多快捷方式图标：包裹 + 提货标签 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- 背景圆 -->
+    <path
+        android:fillColor="#E02E24"
+        android:pathData="M24,4 A20,20 0 1,1 23.99,4 Z" />
+    <!-- 包裹箱体 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,20 h20 v14 a3,3 0 0 1 -3,3 h-14 a3,3 0 0 1 -3,-3 z" />
+    <!-- 箱盖 -->
+    <path
+        android:fillColor="#FBE4E2"
+        android:pathData="M14,20 L20,14 h14 l-6,6 z" />
+    <!-- 胶带 -->
+    <path
+        android:fillColor="#FFC24D"
+        android:pathData="M22,20 h4 v17 h-4 z" />
+</vector>

@@ -25,6 +25,11 @@
           隐藏由 style.css 的 #statBadge 规则负责，不要删除本元素。
         -->
         <span id="statBadge" class="stat-badge">待取 0</span>
+        <!--
+          配置服务地址：仅在 App 外壳内、且地址未配置或连不上时显示。
+          浏览器访问时同源，无需配置，该按钮始终隐藏（由 app.js 控制）。
+        -->
+        <button id="btnCfgServer" class="cfg-server-btn" hidden>配置服务地址</button>
         <!-- 连接状态：在线/离线 + 待同步数量 -->
         <span id="connState" class="conn-state online" title="连接状态">
           <i class="conn-dot"></i><span id="connText">在线</span>
@@ -317,7 +322,11 @@
     <div class="setting-item">
       <div class="setting-title">服务地址（多手机互通）</div>
       <code id="setUrl"></code>
-      <button id="btnCopyUrl" class="btn-outline small">复制地址</button>
+      <div class="row">
+        <button id="btnCopyUrl" class="btn-outline small">复制地址</button>
+        <!-- 仅 App 外壳内显示：填入/修改电脑或服务器的地址与口令 -->
+        <button id="btnEditServer" class="btn-outline small" hidden>修改地址</button>
+      </div>
       <p class="muted">其他手机打开此地址，输入同一口令即可看到并同步数据。</p>
     </div>
     <div class="setting-item">

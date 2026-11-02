@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    App 图标长按菜单（App Shortcuts）。
+    与桌面小组件底部两个按钮行为一致。
+
+    拼多多的关键：必须同时给出 data 与 targetClass（显式组件）。
+      - 只给 data        → 被浏览器抢走
+      - 只给 targetPackage → 无法解析（App 未注册该 https 链接）
+      - data + targetClass → 成功进入「取快递」页，直接显示取件码
+
+    菜鸟取件页未导出，外部无法启动，打开首页即可（首页直接显示取件码）。
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:shortcutId="cainiao_pickup"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_cainiao"
+        android:shortcutShortLabel="@string/shortcut_cainiao_short"
+        android:shortcutLongLabel="@string/shortcut_cainiao_long">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.cainiao.wireless"
+            android:targetClass="com.cainiao.wireless.homepage.view.activity.WelcomeActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="pdd_package"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_pdd"
+        android:shortcutShortLabel="@string/shortcut_pdd_short"
+        android:shortcutLongLabel="@string/shortcut_pdd_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://m.pinduoduo.net/mdkd/package"
+            android:targetPackage="com.xunmeng.pinduoduo"
+            android:targetClass="com.xunmeng.pinduoduo.ui.activity.MainFrameActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+</shortcuts>

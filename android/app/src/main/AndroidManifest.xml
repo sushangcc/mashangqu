@@ -8,6 +8,40 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.READ_SMS" />
 
+    <!--
+        包可见性声明（Android 11 / API 30 起强制）。
+        不加这段，getLaunchIntentForPackage() 与 resolveActivity()
+        一律返回 null，导致小组件按钮点击无反应、深链判断永远失败。
+
+        声明两项：
+          1. 按包名 —— 直接启动菜鸟 / 拼多多 App
+          2. 按 scheme —— 解析并打开取件页深链
+    -->
+    <queries>
+        <package android:name="com.cainiao.wireless" />
+        <package android:name="com.xunmeng.pinduoduo" />
+
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="guoguo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="pddopen" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="pinduoduo" />
+        </intent>
+        <!-- 拼多多包裹列表页：需要能查询该 https 地址能否被 App 处理 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data
+                android:scheme="https"
+                android:host="m.pinduoduo.net" />
+        </intent>
+    </queries>
+
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
@@ -22,6 +56,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- 长按 App 图标显示的快捷方式：菜鸟取件 / 多多取件 -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- 桌面小组件：2×2，显示待取数 + 菜鸟/多多快捷入口 -->
