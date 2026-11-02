@@ -2,22 +2,20 @@
 <!--
     桌面小组件声明。
 
-    尺寸用 169dp：这是经实测可用、桌面显示为 2×2 正方形的一组值。
-    启动器的格数映射不是严格的 70×n−30 公式，
-    改小（110dp）会变成 1 格，改大或改小都会跑偏，
-    169dp 在当前启动器上稳定对应 2×2。
+    关于拉伸：部分启动器在同时存在 targetCellWidth/Height 时会锁定尺寸，
+    导致无法拖动边缘调整。这里移除 targetCell 声明，改用
+    minWidth/minHeight + minResizeWidth/minResizeHeight 组合，
+    并保留 resizeMode，让启动器按格自由摆放、用户可手动拉伸。
 
-    布局用 144dp 固定正方形并居中，四周留白，
-    视觉大小与旁边的系统文件夹对齐。
-
-    resizeMode 保留水平与垂直，用户可手动拉伸。
+    minWidth/minHeight 采用官方公式 70×n−30（2 格 ≈ 110dp）。
+    minResizeWidth/Height 给更小的下限，避免卡住不能缩。
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_mashangqu"
-    android:minWidth="169dp"
-    android:minHeight="169dp"
-    android:minResizeWidth="169dp"
-    android:minResizeHeight="169dp"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="70dp"
+    android:minResizeHeight="70dp"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen"

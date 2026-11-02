@@ -9,10 +9,9 @@
       深色字 + 强白色光晕。光晕把字的轮廓撑开，
       即使壁纸偏暗透上来，字形依然清晰。这比加黑底更通透。
 
-    尺寸（系统实测，密度 2.75）：
-      OPTION_APPWIDGET_MIN_WIDTH/HEIGHT = 169 × 214 dp（464 × 588 px）
-      尺寸声明 110dp 对应 2×2 格（启动器公式 70×n−30）。
-      面板铺满格子，不额外留白。
+    尺寸（系统实测）：
+      OPTION_APPWIDGET_MIN_WIDTH/HEIGHT = 158 × 186 dp（密度 3.25）
+      格子为竖长条，正方形边长取较短边 158dp，居中显示。
 
     RemoteViews 限制：不支持自定义 View、不支持实时背景模糊。
 -->
@@ -21,18 +20,13 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <!--
-        固定 144dp 正方形并居中。
-        格子分配为 2×2，面板取 144dp 留出四周白边，
-        视觉大小与系统文件夹对齐。
-    -->
     <LinearLayout
-        android:layout_width="144dp"
-        android:layout_height="144dp"
+        android:layout_width="158dp"
+        android:layout_height="158dp"
         android:layout_gravity="center"
         android:orientation="vertical"
         android:background="@drawable/widget_bg_glass"
-        android:padding="12dp">
+        android:padding="14dp">
 
         <!-- 顶部行：左侧标题，右侧刷新 -->
         <LinearLayout
@@ -46,14 +40,10 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="码上取"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold"
-                android:textColor="#2A3442"
-                android:includeFontPadding="false"
-                android:shadowColor="#F2FFFFFF"
-                android:shadowDx="0"
-                android:shadowDy="0"
-                android:shadowRadius="8" />
+                android:textColor="#38424F"
+                android:includeFontPadding="false" />
 
             <ImageView
                 android:id="@+id/widgetRefresh"
@@ -77,27 +67,27 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="—"
-                android:textSize="42sp"
+                android:textSize="46sp"
                 android:textStyle="bold"
                 android:textColor="#0A1117"
                 android:includeFontPadding="false"
-                android:shadowColor="#FFFFFFFF"
+                android:shadowColor="#F2FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="12" />
+                android:shadowRadius="6" />
 
             <TextView
                 android:id="@+id/widgetHint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="个包裹在等你"
-                android:textSize="11sp"
+                android:textSize="9sp"
                 android:textColor="#2A3442"
                 android:includeFontPadding="false"
-                android:shadowColor="#FFFFFFFF"
+                android:shadowColor="#F2FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="12" />
+                android:shadowRadius="6" />
         </LinearLayout>
 
         <!-- 底部：两个入口，玻璃小药丸 -->
@@ -119,10 +109,10 @@
                 android:gravity="center"
                 android:background="@drawable/widget_bg_pill"
                 android:layout_marginEnd="3dp"
-                android:shadowColor="#F2FFFFFF"
+                android:shadowColor="#E6FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="8" />
+                android:shadowRadius="5" />
 
             <TextView
                 android:id="@+id/widgetDuoduo"
@@ -136,10 +126,10 @@
                 android:gravity="center"
                 android:background="@drawable/widget_bg_pill"
                 android:layout_marginStart="3dp"
-                android:shadowColor="#F2FFFFFF"
+                android:shadowColor="#E6FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="8" />
+                android:shadowRadius="5" />
         </LinearLayout>
 
     </LinearLayout>
