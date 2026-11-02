@@ -1,51 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    胶囊按钮背景：极透玻璃小药丸，与主面板同向光照。
+    胶囊按钮背景：浅色玻璃小药丸，与主面板一致。
 
-    底板也很透（26% 白），靠文字的强白光晕把字托出来，
-    与主面板保持一致的通透观感。
+    主面板是半透明白，按钮在它之上再提亮一档形成层次，
+    带亮描边与顶部内高光，与底栏玻璃同一套语言。
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 1. 单向渐变边框：左下淡，右上亮 -->
+    <!-- 1. 更亮一档的白底 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#ADFFFFFF" />
+            <corners android:radius="16dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#D9FFFFFF" />
+        </shape>
+    </item>
+
+    <!-- 2. 顶部内高光 -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="16dp" />
             <gradient
                 android:type="linear"
-                android:angle="315"
-                android:startColor="#14FFFFFF"
-                android:centerColor="#8CFFFFFF"
-                android:endColor="#F2FFFFFF" />
-        </shape>
-    </item>
-
-    <!-- 2. 内缩底色：26% 白，与主面板一致的通透度 -->
-    <item
-        android:bottom="1.2dp"
-        android:left="1.2dp"
-        android:right="1.2dp"
-        android:top="1.2dp">
-        <shape android:shape="rectangle">
-            <solid android:color="#4DFFFFFF" />
-            <corners android:radius="14.8dp" />
-        </shape>
-    </item>
-
-    <!-- 3. 右上高光斑 -->
-    <item
-        android:bottom="1.2dp"
-        android:left="1.2dp"
-        android:right="1.2dp"
-        android:top="1.2dp">
-        <shape android:shape="rectangle">
-            <corners android:radius="14.8dp" />
-            <gradient
-                android:type="radial"
-                android:gradientRadius="80"
-                android:centerX="0.82"
-                android:centerY="0.18"
-                android:startColor="#99FFFFFF"
+                android:angle="270"
+                android:startColor="#B3FFFFFF"
+                android:centerColor="#26FFFFFF"
                 android:endColor="#00FFFFFF" />
         </shape>
     </item>

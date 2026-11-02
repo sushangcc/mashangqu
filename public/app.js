@@ -153,6 +153,35 @@ function applyTheme(t) {
     const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
     if (bg) meta.setAttribute('content', bg);
   }
+
+  /*
+   * 把实际主题告诉原生层，让系统状态栏与导航栏用同色。
+   *
+   * 不通知的话，App 内选「深色」而系统是浅色时，
+   * 顶部会出现一条白色系统栏，与深色页面割裂。
+   * 浏览器里没有这个桥接，直接跳过。
+   */
+  const bridge = window.__MASHANGQU_NATIVE__;
+  if (bridge && typeof bridge.setDarkMode === 'function') {
+    try {
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      // 简易亮度判断：--bg 形如十六进制色值
+      const dark = isDarkColor(bg);
+      bridge.setDarkMode(dark);
+    } catch (e) { /* 忽略 */ }
+  }
+}
+
+/** 判断十六进制颜色是否偏暗（用于同步系统栏配色） */
+function isDarkColor(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  // 相对亮度，阈值 128（0.5 的近似）
+  return (r * 299 + g * 587 + b * 114) / 1000 < 128;
 }
 
 function setTheme(t) {
@@ -187,26 +216,89 @@ function writeQueue(arr) {
 
 function queueLength() { return readQueue().length; }
 
-/** 入队一个待同步操作（同一条记录的状态改动只保留最后一次） */
+/**
+ * 入队一个待同步操作（同一条记录的状态改动只保留最后一次）。
+ *
+ * entry.localId：离线新建时本地生成的临时 id。
+ * 重放成功后服务端会返回真实 id，flushQueue 用它建立
+ * 临时 id → 真实 id 的映射，避免后续 patch/delete 打在假 id 上。
+ */
 function enqueue(entry) {
   const q = readQueue();
-  const idx = q.findIndex((e) => e.path === entry.path && (e.op === 'patch' || e.op === 'delete'));
-  if ((entry.op === 'patch') && idx >= 0) q[idx] = { ...entry, at: Date.now() };
-  else q.push({ ...entry, at: Date.now() });
+
+  /*
+   * 同一条记录连续改动只保留最后一次，避免队列膨胀。
+   * 注意不能跨记录合并：用 path 判断即可，因为 path 里含记录 id。
+   * 但新增类操作（add / batch）必须全部保留，否则会漏数据。
+   */
+  const isMergeable = entry.op === 'patch' || entry.op === 'delete';
+  const idx = isMergeable
+    ? q.findIndex((e) => e.path === entry.path && (e.op === 'patch' || e.op === 'delete'))
+    : -1;
+
+  if (entry.op === 'patch' && idx >= 0) {
+    // 保留首次入队的 localId 信息
+    q[idx] = { ...entry, localId: q[idx].localId || entry.localId, at: Date.now() };
+  } else {
+    q.push({ ...entry, at: Date.now() });
+  }
   writeQueue(q);
   renderOfflineBar();
 }
 
-/** 重放队列：串行执行，失败则保留该条及之后的，等下次联网重试 */
+/**
+ * 重放离线队列：串行执行，失败则保留该条及之后的，等下次联网重试。
+ *
+ * 关键难点是「本地临时 ID」：
+ *   离线新建的记录用 local_xxx 作为 id，服务端并不知道它。
+ *   之后若用户对这条记录标记已取或删除，队列里存的是
+ *   /packages/local_xxx，直接重放必然 404，改动就丢了。
+ *
+ * 因此重放 batch 新增后，要把返回的真实 id 与本地的临时 id 建立映射，
+ * 替换掉后续队列里引用的路径，并同步更新内存与缓存里的记录 id。
+ */
 async function flushQueue() {
   const q = readQueue();
   if (q.length === 0) { setOffline(false); return { ok: 0, failed: 0 }; }
+
+  // 本地临时 id → 服务端真实 id
+  const idMap = {};
   let ok = 0;
   const remain = [];
+
   for (let i = 0; i < q.length; i++) {
     const e = q[i];
+    // 用映射表修正路径中的临时 id（新增之后再改状态会遇到）
+    let path = e.path;
+    for (const [tmp, real] of Object.entries(idMap)) {
+      if (path.includes(tmp)) path = path.split(tmp).join(real);
+    }
+    const body = e.body;
+
     try {
-      await api(e.path, { method: e.method, body: e.body });
+      const data = await api(path, { method: e.method, body });
+
+      /*
+       * 新增类操作成功后，把服务端分配的真实 id 与本地临时 id 对上。
+       * 单条 add 与批量 batch 返回结构不同，分别处理。
+       */
+      if (e.op === 'add' && e.localId && data && data.item && data.item.id) {
+        idMap[e.localId] = data.item.id;
+        remapLocalIds(idMap);
+      }
+
+      if (e.op === 'batch' && data && Array.isArray(data.added)) {
+        const locals = (body && body.items) || [];
+        // 服务端按提交顺序返回 added，与提交列表一一对应（已存在会被 skipped 排除）
+        const pendingLocals = locals.filter((it) => it.__localId);
+        data.added.forEach((serverItem, idx) => {
+          const local = pendingLocals[idx];
+          if (local && local.__localId && serverItem && serverItem.id) {
+            idMap[local.__localId] = serverItem.id;
+          }
+        });
+        remapLocalIds(idMap);
+      }
       ok += 1;
     } catch (err) {
       if (err.unauthorized) { remain.push(...q.slice(i)); break; }
@@ -216,15 +308,54 @@ async function flushQueue() {
       break;
     }
   }
+
   writeQueue(remain);
   renderOfflineBar();
   return { ok, failed: remain.length };
 }
 
+/**
+ * 把内存与缓存里的本地临时 id 换成服务端真实 id。
+ *
+ * 不同步的话，界面上的记录仍是 local_xxx，
+ * 下次对它的任何操作都会打到不存在的路径。
+ */
+function remapLocalIds(idMap) {
+  const keys = Object.keys(idMap);
+  if (keys.length === 0) return;
+  let changed = false;
+  for (const it of state.items) {
+    if (it.id && idMap[it.id]) {
+      it.id = idMap[it.id];
+      delete it.pendingId;
+      changed = true;
+    }
+  }
+  if (changed) {
+    saveCache(state.items, state.stores, state.stats);
+  }
+}
+
 function saveCache(items, stores, stats) {
   try {
-    localStorage.setItem(OFFLINE_KEY, JSON.stringify({ items, stores, stats, savedAt: Date.now() }));
+    localStorage.setItem(OFFLINE_KEY, JSON.stringify({
+      items, stores, stats,
+      savedAt: Date.now(),
+      // 记录是否有未同步改动，重启后可据此提示用户
+      dirty: queueLength() > 0,
+    }));
   } catch (e) { /* 配额满忽略 */ }
+}
+
+/**
+ * 把当前内存状态写回缓存。
+ *
+ * 离线场景下这是核心：新建、标记已取、删除都只改内存，
+ * 如果不立刻落盘，重启 App 后改动就丢了，用户会看到「明明加过却没了」。
+ * 因此所有乐观更新后都要调用它。
+ */
+function persistState() {
+  saveCache(state.items, state.stores, state.stats);
 }
 
 function readCache() {
@@ -234,6 +365,19 @@ function readCache() {
     const d = JSON.parse(raw);
     return d && Array.isArray(d.items) ? d : null;
   } catch (e) { return null; }
+}
+
+/**
+ * 用缓存填充内存状态，供离线启动立刻渲染。
+ * 返回是否真的有缓存，调用方据此决定提示文案。
+ */
+function applyCacheToState() {
+  const cached = readCache();
+  if (!cached) return false;
+  state.items = cached.items || [];
+  state.stores = cached.stores || [];
+  state.stats = cached.stats || state.stats;
+  return true;
 }
 
 /** 顶栏连接状态指示器 */
@@ -299,9 +443,19 @@ function renderOfflineBar() {
 
 /**
  * 写操作统一入口：联网时直接发；断网时入队并返回 { queued: true }。
- * 调用方据此决定是否乐观更新界面。
+ *
+ * 离线分支里必须做两件事，缺一不可：
+ *   1. 入队，等待联网后重放
+ *   2. 调用方负责把内存状态落盘（persistState）
+ * 只入队不落盘的话，重启 App 后内存被清空，
+ * 用户会看到「刚加的东西不见了」，实际队列里有、界面却读不到。
+ *
+ * @param {string} [op]       操作类型，用于队列合并策略
+ * @param {string} [localId]  离线新建时本地生成的临时 id：
+ *                            重放成功后用它建立「临时 id → 服务端 id」映射，
+ *                            否则后续对该记录的改/删会打在假 id 上而 404
  */
-async function mutate(path, method, body, op) {
+async function mutate(path, method, body, op, localId) {
   try {
     const data = await api(path, { method, body });
     return { ok: true, data };
@@ -309,7 +463,7 @@ async function mutate(path, method, body, op) {
     if (err.unauthorized) throw err;
     // 网络层失败（无 status 说明没到服务端）→ 入队
     if (!err.status) {
-      enqueue({ op: op || method.toLowerCase(), path, method, body });
+      enqueue({ op: op || method.toLowerCase(), path, method, body, localId });
       setOffline(true);
       return { ok: true, queued: true };
     }
@@ -338,7 +492,12 @@ async function probeServer() {
   if (isNativeShell() && !base) return false;   // WebView 未配置地址时视为离线
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
+    /*
+     * 局域网延迟通常 5 到 50 毫秒，2.5 秒足够；
+     * 但启动路径上不要等这么久：先用 1.2 秒快速判定，
+     * 真连不上时后续轮询会再试，不会漏掉恢复。
+     */
+    const timer = setTimeout(() => ctrl.abort(), 1200);
     const res = await fetch(base + '/api/health?_=' + Date.now(), {
       signal: ctrl.signal,
       cache: 'no-store',
@@ -351,17 +510,18 @@ async function probeServer() {
 }
 
 /* ---------- 数据加载 ---------- */
+/**
+ * 按当前筛选条件拉取数据。
+ *
+ * 注意：这里不再重放离线队列。重放统一由 syncNow() 负责，
+ * 两处都做会导致重复上传、以及「拉取覆盖本地未上传改动」的问题。
+ */
 async function loadAll({ silent = false } = {}) {
   const params = new URLSearchParams();
   if (state.filter.status) params.set('status', state.filter.status);
   if (state.filter.store) params.set('store', state.filter.store);
   if (state.filter.q) params.set('q', state.filter.q);
   params.set('sort', state.filter.sort);
-
-  // 有积压的离线操作：先上传，再拉取，避免把旧数据覆盖回去
-  if (queueLength() > 0) {
-    try { await flushQueue(); } catch (e) { /* 失败则继续走离线分支 */ }
-  }
 
   let data;
   try {
@@ -502,6 +662,116 @@ function navTo(page) {  if (!PAGES.includes(page) || page === state.page) return
   }
   if (page === 'mine') { renderProfile(); return; }
   loadAll().catch((err) => toast('加载失败：' + err.message));
+}
+
+/**
+ * 底栏水滴水滴拖动。
+ *
+ * 交互：
+ *   按住底栏任意位置 → 水滴跟手指移动（松手前不切页）
+ *   松手 → 吸附到最近的一个 tab 并切过去
+ *   轻点 → 仍然是原来的直接点击切页
+ *
+ * 实现要点：
+ *   - 用 Pointer Events 统一鼠标与触摸
+ *   - 拖动时给水滴加 .dragging 类，禁用过渡动画，跟手才不粘滞
+ *   - 位置用百分比：三个 tab 各占 1/3，公式为 x = (百分比 - 半格) 换算
+ *   - 不改变原有 click 行为，点哪切哪依然有效
+ */
+function bindNavDrag() {
+  const nav = $('#bottomNav');
+  const blob = $('#navBlob');
+  if (!nav || !blob) return;
+
+  const items = [...nav.querySelectorAll('.nav-item')];
+  if (items.length === 0) return;
+
+  let dragging = false;
+  let moved = false;
+  let rect = null;
+  let startX = 0;
+  let suppressClickUntil = 0;
+
+  /*
+   * 触点 X 换算成水滴索引。
+   * 要减 0.5：水滴按格子中心对齐，手指落第 n 格中心时
+   * x/cell 等于 n+0.5，减去半格才是 n。
+   */
+  const posToIndex = (clientX) => {
+    const inner = rect.width - 12;              // 左右各 6px padding
+    const x = Math.min(Math.max(clientX - rect.left - 6, 0), inner);
+    const cell = inner / items.length;
+    const raw = x / cell - 0.5;
+    return Math.min(Math.max(raw, 0), items.length - 1);
+  };
+
+  const setBlobIndex = (idx) => {
+    blob.style.setProperty('--blob-x', idx * 100 + '%');
+  };
+
+  const onMove = (e) => {
+    if (!dragging) return;
+
+    /*
+     * 关键：过了阈值才第一次跟手。
+     * 之前 pointerdown 就把水滴挪到手指下，导致轻点时水滴
+     * 先跳到手指位置再跳回原位，看起来像瞬移一闪。
+     * 现在按下不动，确认是拖动后才接管。
+     */
+    if (!moved && Math.abs(e.clientX - startX) > 6) {
+      moved = true;
+      blob.classList.add('dragging');   // 确认拖动后才关过渡
+    }
+    if (!moved) return;
+
+    setBlobIndex(posToIndex(e.clientX));
+    e.preventDefault();
+  };
+
+  const onUp = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    blob.classList.remove('dragging');
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+
+    if (moved) {
+      const target = Math.round(posToIndex(e.clientX));
+      setBlobIndex(target);
+      const page = items[target]?.dataset.page;
+      if (page) navTo(page);
+      // 拖动后补发的 click 会再切一次页，用短窗口吞掉
+      suppressClickUntil = Date.now() + 350;
+    }
+    /*
+     * 没有拖动时什么都不做：
+     * 交回 click 事件，由 navTo 用既有的弹簧过渡把水滴移过去。
+     */
+  };
+
+  const onDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    rect = nav.getBoundingClientRect();
+    dragging = true;
+    moved = false;
+    startX = e.clientX;
+    // 注意：这里不动水滴、也不加 .dragging
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const onCaptureClick = (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  };
+
+  nav.addEventListener('pointerdown', onDown);
+  nav.addEventListener('click', onCaptureClick, true);
 }
 
 /* 到期提醒横幅：今日到期 / 已过期 的待取包裹 */
@@ -936,6 +1206,48 @@ function resetManualForm() {
   $('#fPlatform').value = '';
   $('#fNote').value = '';
   $('#fExpiry').value = state.settings.defaultExpiryDays || 3;
+  renderStoreQuickPick();
+}
+
+/**
+ * 渲染「已有门店」快捷选择。
+ *
+ * 数据来源：当前内存里的包裹（离线时就是缓存），
+ * 因此断网也能用，这一点对「平时离线用」的场景很重要。
+ *
+ * 规则：
+ *   - 按出现次数从多到少，最多列 8 个，避免撑满面板
+ *   - 同名门店去重；空门店不列
+ *   - 没有任何历史门店时整块隐藏，不占位置
+ */
+function renderStoreQuickPick() {
+  const wrap = $('#storeQuickPick');
+  if (!wrap) return;
+
+  const counts = new Map();
+  for (const it of state.items) {
+    const s = (it.store || '').trim();
+    if (!s) continue;
+    counts.set(s, (counts.get(s) || 0) + 1);
+  }
+
+  const list = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'))
+    .slice(0, 8);
+
+  if (list.length === 0) {
+    wrap.hidden = true;
+    wrap.innerHTML = '';
+    return;
+  }
+
+  wrap.hidden = false;
+  wrap.innerHTML = list
+    .map(([name, n]) =>
+      '<button type="button" data-store="' + esc(name) + '" title="' + esc(name) + '（' + n + ' 条）">' +
+      esc(name.length > 10 ? name.slice(0, 10) + '…' : name) +
+      '</button>')
+    .join('');
 }
 
 async function saveManual() {
@@ -950,13 +1262,15 @@ async function saveManual() {
   };
   if (!body.code) { toast('请填写取件码'); return; }
   try {
-    const r = await mutate('/packages', 'POST', body, 'add');
+    // 先生成临时 id：联网成功时用不到，离线入队后靠它建立后续映射
+    const localId = 'local_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const r = await mutate('/packages', 'POST', body, 'add', localId);
     if (r.queued) {
       // 离线：本地插入一条临时记录（pendingId 标记，联网重放后由服务端记录取代）
       const now = new Date().toISOString();
       const days = body.expiresDays || state.settings.defaultExpiryDays || 3;
       state.items.unshift({
-        id: 'local_' + Date.now().toString(36),
+        id: localId,
         store: body.store, code: body.code, carrier: body.carrier,
         tracking: body.tracking, platform: body.platform, note: body.note,
         photo: '', status: 'pending', createdAt: now, arrivedAt: now,
@@ -1008,6 +1322,18 @@ async function confirmBatch() {
       arrivedAt: r.arrivedAt, source: 'sms-paste', raw: r.line,
     }));
   if (!items.length) return;
+
+  /*
+   * 给每条记录预生成临时 id 并写进提交体。
+   * 离线时它是本地记录的 id；联网后服务端返回真实 id，
+   * flushQueue 用 __localId 建立映射，保证后续改/删不会打到假 id。
+   * 联网提交时服务端会忽略这个多余字段。
+   */
+  const now0 = Date.now();
+  items.forEach((it, i) => {
+    it.__localId = 'local_' + now0.toString(36) + i.toString(36) + Math.random().toString(36).slice(2, 5);
+  });
+
   const r0 = await mutate('/packages/batch', 'POST', { items }, 'batch');
   closeSheets();
   $('#batchText').value = '';
@@ -1019,7 +1345,7 @@ async function confirmBatch() {
     const days = state.settings.defaultExpiryDays || 3;
     for (const it of items) {
       state.items.unshift({
-        id: 'local_' + Math.random().toString(36).slice(2),
+        id: it.__localId,
         store: it.store || '', code: it.code, carrier: it.carrier || '',
         tracking: it.tracking || '', platform: it.platform || '', note: '',
         photo: '', status: 'pending', createdAt: now,
@@ -1202,24 +1528,26 @@ function bindEvents() {
   });
 
   // 顶栏
-  // 同步按钮：先上传积压的离线操作，再拉取最新数据
+  // 同步按钮：统一走 syncNow，与轮询、启动流程保持一致
   $('#btnRefresh').addEventListener('click', async () => {
     const btn = $('#btnRefresh');
     if (btn.disabled) return;
     btn.disabled = true;
     btn.classList.add('spinning');
-    const pending = queueLength();
+    const pendingBefore = queueLength();
     try {
-      if (pending > 0) {
-        const r = await flushQueue();
-        if (r.failed > 0) {
-          toast('已同步 ' + r.ok + ' 项，' + r.failed + ' 项待重试');
+      const ok = await syncNow({ quiet: false });
+      if (ok) {
+        if (pendingBefore > 0) {
+          toast('已同步最新数据');
         } else {
-          toast('已同步 ' + r.ok + ' 项离线操作');
+          toast('已是最新');
         }
+      } else if (pendingBefore > 0) {
+        toast('📴 无法连接，' + pendingBefore + ' 项已保存在本地');
+      } else {
+        toast('📴 无法连接服务器，当前为离线数据');
       }
-      await loadAll();
-      if (pending === 0) toast('已同步最新数据');
     } catch (e) {
       toast('同步失败：' + e.message);
     } finally {
@@ -1273,6 +1601,7 @@ function bindEvents() {
     const b = e.target.closest('.nav-item');
     if (b) navTo(b.dataset.page);
   });
+  bindNavDrag();
   $('#btnSearch').addEventListener('click', doSearch);
   $('#searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
 
@@ -1430,6 +1759,13 @@ function bindEvents() {
     const b = e.target.closest('[data-atab]');
     if (b) switchAddTab(b.dataset.atab);
   });
+  // 门店快捷选择：点一下填入输入框并聚焦取件码，少点一次
+  $('#storeQuickPick').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-store]');
+    if (!b) return;
+    $('#fStore').value = b.dataset.store;
+    $('#fCode').focus();
+  });
   function switchAddTab(name) {
     $('#addManual').hidden = name !== 'manual';
     $('#addBatch').hidden = name !== 'batch';
@@ -1474,29 +1810,31 @@ function doSearch() {
   loadAll().catch((e) => toast(e.message));
 }
 
-/* ---------- 轮询（多手机同步 + 新到提醒） ---------- */
+/* ---------- 轮询（多手机同步 + 服务器恢复自动续传） ---------- */
+/**
+ * 后台轮询。
+ *
+ * 离线优先场景下轮询要克制：
+ *   - 离线时不发业务请求，只做轻量探测（2.5 秒超时）
+ *   - 服务器恢复后自动走一次 syncNow，把积压操作传上去
+ *   - 页面切前台时立即补一次，避免后台挂起期间数据陈旧
+ */
 function startPolling() {
-  setInterval(() => {
+  const tick = async () => {
     if (document.hidden) return;
-    loadAll({ silent: true }).catch(() => { /* 网络抖动忽略 */ });
-  }, 20000);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) loadAll({ silent: true }).catch(() => {});
-  });
-
-  // 独立连通性探测：即使 loadAll 因某种原因"看似成功"，
-  // 也能在服务器真正不可达时把状态纠正为离线。
-  setInterval(async () => {
-    if (document.hidden) return;
-    const alive = await probeServer();
-    if (!alive && !isOffline()) {
-      setOffline(true);
-    } else if (alive && isOffline() && queueLength() === 0) {
-      // 服务器恢复了：自动同步并刷新
-      setOffline(false);
-      loadAll({ silent: true }).catch(() => {});
+    if (isOffline()) {
+      // 离线：仅探测是否恢复，不拉业务数据
+      const alive = await probeServer();
+      if (alive) await syncNow({ quiet: true });
+      return;
     }
-  }, 30000);
+    await syncNow({ quiet: true });
+  };
+
+  setInterval(tick, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) tick().catch(() => {});
+  });
 }
 
 /* ---------- 启动 ---------- */
@@ -1521,73 +1859,154 @@ function registerSW() {
   navigator.serviceWorker.register('/sw.js').catch(() => { /* 忽略 */ });
 }
 
+/**
+ * 启动：离线优先。
+ *
+ * 设计前提（用户实际用法）：
+ *   平时离线使用，偶尔连一次电脑同步。
+ *   所以「打开就能看到数据」是第一要求，联网是锦上添花。
+ *
+ * 因此顺序是：
+ *   1. 立刻用本地缓存渲染，不等待任何网络请求
+ *   2. 后台静默探测服务端
+ *       能连上   → 先上传积压操作，再拉取最新数据，覆盖缓存
+ *       连不上   → 保持离线渲染，不打扰用户
+ *   3. 只有在「既无缓存、又无口令」时才弹登录框
+ *
+ * 之前的实现是先请求服务端、失败才回退缓存，
+ * 导致断网启动要等 4 秒超时，且口令失效时连缓存都看不到。
+ */
 (async function init() {
   applyTheme(currentTheme());
-  renderOfflineBar();
   bindEvents();
 
-  // 联网恢复时自动重放离线队列
-  window.addEventListener('online', async () => {
-    if (queueLength() === 0) { setOffline(false); return; }
-    try {
-      const r = await flushQueue();
-      if (r.ok > 0) toast('🔄 已同步 ' + r.ok + ' 项离线操作');
-      await loadAll({ silent: true });
-    } catch (e) { /* 下次再试 */ }
-  });
+  // 网络开关变化：恢复时后台补同步，断网时只更新界面状态
+  window.addEventListener('online', () => { syncNow({ quiet: true }); });
   window.addEventListener('offline', () => setOffline(true));
   registerSW();
 
+  // 无论何种模式，先把缓存铺上去，保证界面立刻有内容
+  const hasCache = applyCacheToState();
+  if (hasCache) {
+    setOffline(true);        // 先按离线渲染，探测成功后再切回在线
+    renderAll();
+  } else {
+    renderAll();
+  }
+  renderOfflineBar();
+
+  const shell = isNativeShell();
+  const server = shell ? (localStorage.getItem('msq_server') || '') : 'same-origin';
+  const hasTarget = shell ? !!server : true;
+
+  // App 外壳里没填服务地址：纯本地模式，加载完就结束
+  if (!hasTarget) {
+    if (hasCache) {
+      toast('未连接服务器，正在显示本地数据');
+    } else {
+      toast('未配置服务地址，点顶部按钮设置');
+    }
+    return;
+  }
+
+  // 没有口令但有缓存：也先把数据展示出来，口令问题在同步时才处理
+  if (!state.token && hasCache) {
+    toast('显示本地数据，联网同步需输入口令');
+    syncNow({ quiet: true });
+    return;
+  }
+
+  if (!state.token && !hasCache) {
+    showLogin();
+    return;
+  }
+
   /*
-   * WebView 外壳（file:// 加载）：
-   * 原生层会把服务地址与口令放进 URL 查询串或 localStorage，
-   * 这里先同步到 state，再走与浏览器一致的登录流程。
+   * 有口令时同步。
+   *
+   * 分两种情况：
+   *   有缓存 → 界面已有内容，同步放后台，不阻塞
+   *   无缓存 → 界面是空的，必须等同步完成才有内容，因此 await
+   *
+   * 这样既保证离线启动瞬间可见，也让首次联网使用能直接出数据。
    */
-  if (isNativeShell()) {
-    const server = localStorage.getItem('msq_server') || '';
-    if (!server) {
-      // 未配置服务地址：本地模式下也要能看界面，走离线渲染
+  if (hasCache) {
+    syncNow({ quiet: true }).catch(() => { /* 后台失败不影响界面 */ });
+  } else {
+    // 无缓存时界面是空的，跳过探测直接拉，尽快出数据
+    await syncNow({ quiet: true, skipProbe: true });
+  }
+
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
+  startPolling();
+})();
+
+/**
+ * 一次完整的同步流程：探测 → 重放队列 → 拉取数据。
+ *
+ * 抽成单独函数的原因：启动、联网恢复、手动刷新、轮询都要用它，
+ * 之前这些路径各自实现一遍，行为不一致（有的不重放队列、
+ * 有的失败后不清状态）。
+ *
+ * @param {object} opts
+ * @param {boolean} opts.quiet     静默模式：失败不弹 toast，用于后台轮询
+ * @param {boolean} opts.skipProbe 跳过探测直接拉取，用于「无缓存时首屏要快」
+ * @returns {Promise<boolean>}     是否同步成功
+ */
+async function syncNow({ quiet = false, skipProbe = false } = {}) {
+  // 1. 探测服务端是否真的可达（只发一个轻量请求）
+  if (!skipProbe) {
+    const alive = await probeServer();
+    if (!alive) {
       setOffline(true);
-      const cached = readCache();
-      if (cached) {
-        state.items = cached.items || [];
-        state.stores = cached.stores || [];
-        state.stats = cached.stats || state.stats;
-      }
-      renderAll();
-      toast('未连接服务器，正在显示本地缓存');
-      return;
+      if (!quiet && !readCache()) toast('📴 无法连接服务器');
+      return false;
     }
   }
 
-  if (state.token) {
+  // 2. 有积压的离线操作：先上传，避免被服务端的旧数据覆盖
+  if (queueLength() > 0) {
     try {
-      const cfg = await api('/config');
-      state.settings = cfg.settings || state.settings;
-      await loadAll();
-      startPolling();
-      if ('Notification' in window && Notification.permission === 'default') {
-        Notification.requestPermission().catch(() => {});
+      const r = await flushQueue();
+      if (r.ok > 0 && !quiet) toast('🔄 已同步 ' + r.ok + ' 项离线操作');
+      if (r.failed > 0) {
+        // 队列没清空就别拉取，否则会把本地未上传的改动冲掉
+        setOffline(true);
+        if (!quiet) toast('⚠️ ' + r.failed + ' 项待重试');
+        return false;
       }
-      return;
     } catch (e) {
-      if (!e.unauthorized) {
-        // 连不上服务端：有缓存就先进离线模式，别把用户挡在登录框外
-        const cached = readCache();
-        if (cached && state.token) {
-          setOffline(true);
-          state.items = cached.items || [];
-          state.stores = cached.stores || [];
-          state.stats = cached.stats || state.stats;
-          renderAll();
-          startPolling();
-          toast('📴 无法连接服务端，显示本地缓存');
-          return;
-        }
-        showLogin('无法连接服务端：' + e.message);
-        return;
-      }
+      setOffline(true);
+      return false;
     }
   }
-  showLogin();
-})();
+
+  // 3. 拉取最新数据写回缓存
+  try {
+    /*
+     * 注意：不要传 status= 空参数。
+     * 服务端 applyFilters 会把它当作有效筛选条件，
+     * 结果把所有记录都过滤掉，同步后界面变成空白。
+     * 只传 sort 即可拿到全部记录。
+     */
+    const data = await api('/packages?sort=arrivedAt');
+    state.items = data.items || [];
+    state.stores = data.stores || [];
+    state.stats = data.stats || state.stats;
+    saveCache(state.items, state.stores, state.stats);
+    setOffline(false);
+    renderAll();
+    return true;
+  } catch (e) {
+    if (e.unauthorized) {
+      // 口令错或换了口令：保留本地数据可看，只是不能同步
+      setOffline(true);
+      if (!quiet) showLogin('口令已失效，请重新输入');
+      return false;
+    }
+    setOffline(true);
+    return false;
+  }
+}

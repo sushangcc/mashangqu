@@ -41,7 +41,7 @@
                 android:layout_weight="1"
                 android:text="待取快递"
                 android:textSize="10sp"
-                android:textColor="#1F2833"
+                android:textColor="#38424F"
                 android:includeFontPadding="false" />
 
             <ImageView
@@ -68,12 +68,12 @@
                 android:text="—"
                 android:textSize="46sp"
                 android:textStyle="bold"
-                android:textColor="#000000"
+                android:textColor="#0A1117"
                 android:includeFontPadding="false"
                 android:shadowColor="#F2FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="16" />
+                android:shadowRadius="6" />
 
             <TextView
                 android:id="@+id/widgetHint"
@@ -81,12 +81,12 @@
                 android:layout_height="wrap_content"
                 android:text="个包裹在等你"
                 android:textSize="9sp"
-                android:textColor="#111820"
+                android:textColor="#2A3442"
                 android:includeFontPadding="false"
                 android:shadowColor="#F2FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="10" />
+                android:shadowRadius="6" />
         </LinearLayout>
 
         <!-- 底部：两个入口，玻璃小药丸 -->
@@ -104,14 +104,14 @@
                 android:text="菜鸟 0"
                 android:textSize="10sp"
                 android:textStyle="bold"
-                android:textColor="#000000"
+                android:textColor="#0A1117"
                 android:gravity="center"
                 android:background="@drawable/widget_bg_pill"
                 android:layout_marginEnd="3dp"
                 android:shadowColor="#E6FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="7" />
+                android:shadowRadius="5" />
 
             <TextView
                 android:id="@+id/widgetDuoduo"
@@ -121,14 +121,14 @@
                 android:text="多多 0"
                 android:textSize="10sp"
                 android:textStyle="bold"
-                android:textColor="#000000"
+                android:textColor="#0A1117"
                 android:gravity="center"
                 android:background="@drawable/widget_bg_pill"
                 android:layout_marginStart="3dp"
                 android:shadowColor="#E6FFFFFF"
                 android:shadowDx="0"
                 android:shadowDy="0"
-                android:shadowRadius="7" />
+                android:shadowRadius="5" />
         </LinearLayout>
 
     </LinearLayout>

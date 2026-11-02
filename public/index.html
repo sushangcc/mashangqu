@@ -209,6 +209,12 @@
     <label>门店 / 驿站
       <input id="fStore" placeholder="如：阳光花园5栋菜鸟驿站">
     </label>
+    <!--
+      已有门店快捷选择：由 app.js 从已录入的包裹里提取门店名填充。
+      点一下就填进上面的输入框，不用每次手打。
+      没有历史门店时整块隐藏。
+    -->
+    <div id="storeQuickPick" class="store-quick" hidden></div>
     <label>取件码 *
       <input id="fCode" placeholder="如：1234 或 3-2-4523">
     </label>

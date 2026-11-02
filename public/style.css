@@ -7,6 +7,8 @@
    * 颜色只留给语义状态（已过期 / 今日到期 / 剩N天 等）。
    */
   --primary: #2b3a4d;
+  /* 卡片左侧强调线：蓝色，与按钮的 --primary 解耦 */
+  --card-accent: #3b82f6;
   --primary-ink: #1b2634;
   --primary-dark: #0e1723;
   --primary-soft: rgba(255, 255, 255, .55);
@@ -35,13 +37,22 @@
   /* 按下/选中时「加深」的玻璃水滴 */
   --glass-blob-shadow: 0 3px 12px rgba(18, 30, 44, .14), inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 -2px 6px rgba(18, 30, 44, .06);
   /* 底栏滑动指示块 */
-  --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .88), rgba(255, 255, 255, .62));
+  /* 水滴：比底栏玻璃高 5%（底栏 .52，这里 .57 起） */
+  --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .62), rgba(255, 255, 255, .52));
+  /* 水滴边缘折射：外圈亮环与顶部高光的强度 */
+  --blob-ring: rgba(255, 255, 255, .55);
+  --blob-ring-glow: rgba(255, 255, 255, .45);
+  --blob-top-hi: rgba(255, 255, 255, .40);
   --blob-shadow: 0 3px 12px rgba(18, 30, 44, .14), inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -2px 6px rgba(18, 30, 44, .05);
   /* 底栏材质：浅色下与 FAB 同款半透明白 */
   --nav-bg: rgba(255, 255, 255, .52);
-  --nav-blur: 0px;
-  /* 顶栏材质 */
-  --header-bg: rgba(239, 245, 252, .72);
+  --bar-shadow: 0 8px 22px rgba(18, 30, 44, .20);
+  --nav-blur: 1px;
+  /* 顶栏材质：与深色一致的低不透明度玻璃 */
+  --header-bg: rgba(239, 245, 252, .10);
+  --header-blur: 5px;
+  /* 底栏未选中项的文字与图标颜色 */
+  --nav-ink: #6f7889;
   /* 语义色底上的文字 */
   --on-accent: #ffffff;
   /* 浮层与输入 */
@@ -88,6 +99,7 @@ html[data-theme="dark"] {
   --line: rgba(255, 255, 255, .12);
 
   --primary: #d5dee8;
+  --card-accent: #60a5fa;
   --primary-ink: #e8edf3;
   --primary-dark: #f2f6fa;
   --primary-soft: rgba(255, 255, 255, .10);
@@ -110,8 +122,8 @@ html[data-theme="dark"] {
   --glass-surface: rgba(255, 255, 255, .07);
   --glass-raised: rgba(255, 255, 255, .10);
   --glass-btn: rgba(255, 255, 255, .08);
-  --glass-edge: rgba(255, 255, 255, .16);
-  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, .18);
+  --glass-edge: rgba(255, 255, 255, .09);
+  --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, .08);
   --glass-sheen-dark: inset 0 -1px 0 rgba(255, 255, 255, .08);
 
   --panel-bg: rgba(30, 38, 48, .92);
@@ -133,10 +145,19 @@ html[data-theme="dark"] {
   --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .10));
   --blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .18);
 
-  /* 深色下白纱撑不住对比度：底栏与顶栏改用较实的心底色 + 模糊 */
-  --nav-bg: rgba(24, 32, 42, .55);
-  --nav-blur: 24px;
-  --header-bg: rgba(20, 26, 34, .72);
+  /* 深色玻璃：极低不透明度 + 轻微模糊，既透又不糊 */
+  --glass-blur: 4px;
+  --nav-bg: rgba(24, 32, 42, .05);
+  --nav-blur: 1px;
+  --header-bg: rgba(20, 26, 34, .05);
+  --header-blur: 4px;
+  --nav-ink: #97A5B5;
+  /* 深色下投影过重会让玻璃显得厚重，减到几乎不可见 */
+  --bar-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+  /* 深色下水滴亮环要收敛，否则一圈纯白边会过曝 */
+  --blob-ring: rgba(255, 255, 255, .22);
+  --blob-ring-glow: rgba(255, 255, 255, .10);
+  --blob-top-hi: rgba(255, 255, 255, .18);
 
   color-scheme: dark;
 }
@@ -155,6 +176,15 @@ html, body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  /*
+   * 关掉滚动到边界时的「拖拽回弹」与「光晕拉伸」效果。
+   * 列表滚到顶或到底时，整页被拉动、露出底下空白的感觉很廉价，
+   * 与液态玻璃的整体观感不搭。
+   * none 表示不让滚动行为传递给父级，Android WebView 与 iOS 均支持。
+   */
+  overscroll-behavior: none;
+  overscroll-behavior-y: none;
 }
 
 /*
@@ -184,8 +214,8 @@ html::before {
   top: 0;
   z-index: 20;
   background: var(--header-bg);
-  -webkit-backdrop-filter: saturate(var(--glass-sat)) blur(var(--glass-blur));
-  backdrop-filter: saturate(var(--glass-sat)) blur(var(--glass-blur));
+  -webkit-backdrop-filter: saturate(var(--glass-sat)) blur(var(--header-blur));
+  backdrop-filter: saturate(var(--glass-sat)) blur(var(--header-blur));
   padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 8px;
   border-bottom: 1px solid var(--glass-edge);
   box-shadow: 0 1px 0 var(--line), var(--glass-sheen);
@@ -463,6 +493,39 @@ html::before {
   transition: background .25s ease, color .2s ease, border-color .2s ease, transform .3s var(--spring), box-shadow .25s var(--spring);
 }
 .chip:active { transform: scale(.92); }
+
+/*
+ * 门店快捷选择：添加包裹时列出历史门店，点一下直接填入。
+ * 与筛选 chip 区分开，尺寸更小、颜色更收敛，
+ * 避免在表单里显得抢眼。
+ */
+.store-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 10px;
+}
+.store-quick[hidden] { display: none !important; }
+.store-quick button {
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-btn);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--glass-sheen);
+  transition: transform .18s var(--spring), background .2s ease;
+}
+.store-quick button:active {
+  transform: scale(.94);
+  background: var(--glass-raised);
+}
 /* 选中与按下都是「玻璃加深」 */
 .chip:active,
 .chip.active {
@@ -490,7 +553,7 @@ html::before {
   transition: box-shadow .2s ease, background .2s ease;
 }
 .card:active { background: var(--glass-raised); box-shadow: var(--shadow-md), var(--glass-sheen); }
-.card.pending { border-left-color: var(--primary); }
+.card.pending { border-left-color: var(--card-accent); }
 .card.picked { opacity: .72; border-left-color: #b8c2cf; background: var(--panel-bg-soft); }
 
 /* 左滑"已取"提示条 */
@@ -639,7 +702,7 @@ html::before {
   color: var(--text);
   font-size: 26px;
   font-weight: 700;
-  box-shadow: 0 8px 22px rgba(18, 30, 44, .20), var(--glass-sheen);
+  box-shadow: var(--bar-shadow), var(--glass-sheen);
   cursor: pointer;
   z-index: 30;
   transition: transform .3s var(--spring), background .25s ease, box-shadow .25s var(--spring);
@@ -898,10 +961,16 @@ code {
   padding: 6px;
   border-radius: 34px;
   z-index: 35;
+  /* 长按底栏不该弹出文本选择菜单，会干扰拖动 */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
   /* 与 FAB 同材质：不用 backdrop blur（强模糊会把身后糊成均匀浅色，看起来反而不透明） */
   background: var(--nav-bg);
   border: 1px solid var(--glass-edge);
-  box-shadow: 0 8px 22px rgba(18, 30, 44, .20), var(--glass-sheen);
+  box-shadow: var(--bar-shadow), var(--glass-sheen);
   -webkit-backdrop-filter: saturate(var(--glass-sat)) blur(var(--nav-blur));
   backdrop-filter: saturate(var(--glass-sat)) blur(var(--nav-blur));
 }
@@ -918,16 +987,51 @@ code {
   pointer-events: none;
   z-index: 0;
 }
+
+  /*
+   * 拖动中：彻底去掉过渡，水滴才能紧贴手指。
+   * 松手后移除该类，恢复弹簧曲线做吸附动画。
+   */
+  .nav-blob.dragging {
+    transition: none;
+  }
 .nav-blob-inner {
   display: block;
   width: 100%;
   height: 100%;
   border-radius: 25px;
   background: var(--blob-grad);
+
+  /*
+   * 水滴的边缘折射：真实水滴会把身后背景压缩成边缘亮环。
+   * 纯 CSS 无法采样背景，用多层阴影模拟：
+   *   外圈亮环  0 0 0 1px 亮白 + 柔和扩散 = 折射聚焦的亮边
+   *   投影      向下的软影 = 浮在底栏之上
+   *   内阴影    顶部高光 + 底部暗边 = 液体厚度
+   */
   box-shadow:
+    0 0 0 1px var(--blob-ring),
+    0 0 6px 1px var(--blob-ring-glow),
     0 3px 12px rgba(18, 30, 44, .14),
-    inset 0 1px 0 rgba(255, 255, 255, .95),
+    inset 0 1px 0 var(--blob-top-hi),
     inset 0 -2px 6px rgba(18, 30, 44, .05);
+  position: relative;
+  overflow: hidden;
+}
+
+/* 水滴受光面：中心偏上的一团柔光，强化液体感 */
+.nav-blob-inner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    120% 80% at 50% 12%,
+    rgba(255, 255, 255, .30) 0%,
+    rgba(255, 255, 255, .06) 42%,
+    transparent 72%
+  );
+  pointer-events: none;
 }
 .nav-blob.squash .nav-blob-inner { animation: blobSquash .52s cubic-bezier(.34, 1.56, .64, 1); }
 @keyframes blobSquash {
@@ -950,7 +1054,7 @@ code {
   padding: 6px 0 5px;
   border: none;
   background: transparent;
-  color: #6f7889;
+  color: var(--nav-ink);
   font-family: inherit;
   cursor: pointer;
   border-radius: 28px;
@@ -983,11 +1087,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  animation: pageIn .34s cubic-bezier(.22, 1, .36, 1);
-}
-@keyframes pageIn {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
+  /* 切到「我的」页时的上滑动画已移除：每次进入都位移一次显得违和 */
 }
 
 .profile-hero {
@@ -1089,6 +1189,7 @@ code {
     --line: rgba(255, 255, 255, .12);
 
     --primary: #d5dee8;
+  --card-accent: #60a5fa;
     --primary-ink: #e8edf3;
     --primary-dark: #f2f6fa;
     --primary-soft: rgba(255, 255, 255, .10);
@@ -1111,8 +1212,8 @@ code {
     --glass-surface: rgba(255, 255, 255, .07);
     --glass-raised: rgba(255, 255, 255, .10);
     --glass-btn: rgba(255, 255, 255, .08);
-    --glass-edge: rgba(255, 255, 255, .16);
-    --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, .18);
+    --glass-edge: rgba(255, 255, 255, .09);
+    --glass-sheen: inset 0 1px 0 rgba(255, 255, 255, .08);
     --glass-sheen-dark: inset 0 -1px 0 rgba(255, 255, 255, .08);
 
     --panel-bg: rgba(30, 38, 48, .92);
@@ -1131,12 +1232,18 @@ code {
     --glow-top: #1a222c;
 
     --glass-blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .20);
-    --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .10));
+    /* 水滴：比底栏玻璃高 5%（底栏 .05，这里补偿到可见的 .10 与 .16） */
+    --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .10));
     --blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .18);
 
-    --nav-bg: rgba(24, 32, 42, .55);
-    --nav-blur: 24px;
-    --header-bg: rgba(20, 26, 34, .72);
+    /* 深色玻璃：极低不透明度 + 轻微模糊，既透又不糊 */
+  --glass-blur: 4px;
+  --nav-bg: rgba(24, 32, 42, .05);
+    --nav-blur: 1px;
+    --header-bg: rgba(20, 26, 34, .05);
+  --header-blur: 4px;
+  /* 深色下投影过重会让玻璃显得厚重，减到几乎不可见 */
+  --bar-shadow: 0 4px 14px rgba(0, 0, 0, .18);
 
     color-scheme: dark;
   }

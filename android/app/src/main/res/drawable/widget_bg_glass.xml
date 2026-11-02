@@ -1,91 +1,68 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    小组件主背景：极透明液态玻璃，光从右上来。
+    小组件主背景：液态玻璃，高光质感对齐 App 底栏。
 
-    透明度调整（按用户反馈继续加透）：
-      玻璃本体 52% → 26% 白。这个值下壁纸能清楚地透出来，
-      玻璃只剩薄薄一层乳白，接近真实玻璃的观感。
+    底栏的玻璃感由三样东西构成（浅色模式）：
+      1. 半透明白底   rgba(255, 255, 255, .52)
+      2. 亮白描边     1px rgba(255, 255, 255, .72)
+      3. 顶部内高光   inset 0 1px 0 rgba(255, 255, 255, .95)
+                     顶边那一线最亮，是「玻璃受光」的关键线索
 
-    文字可读性怎么办：
-      底色这么透，深色字必然会被壁纸干扰。方案是把「托底」和「描边」分开：
-        - 数字用纯黑 + 很强的白色光晕（radius 14），光晕本身就是一层白雾，
-          局部把底色提亮，字自然就浮出来了
-        - 小字也用同样思路，光晕略小
-      这比整体加厚玻璃更通透，因为白雾只集中在文字周围。
-
-    单向光照（光从右上来）：
-      angle=315 的线性渐变为左下透明到右上纯白，
-      再叠一个中心在右上的径向高光斑。
+    这里逐条对应，另外补一层底部内阴影表示玻璃厚度。
+    模糊（blur 4px）在 RemoteViews 里做不到，用顶部高光带近似。
 
     叠加顺序（下到上）：
-      1. 单向渐变边框    左下几乎透明，右上纯白
-      2. 极透玻璃本体    26% 白
-      3. 右上高光斑      径向，集中右上角
-      4. 左下极淡暗角    强化方向感
+      1. 半透明白底
+      2. 顶部高光带    由顶部向下渐隐，模拟顶边受光
+      3. 底部内阴影    极淡，表示玻璃有厚度
+      4. 亮白描边      与底栏同档
 
     XML 注释内不能出现连续两个减号。
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 1. 单向渐变边框：左下透明 → 右上纯白 -->
+    <!-- 1. 半透明白底：与底栏 52% 同档 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#85FFFFFF" />
+            <corners android:radius="26dp" />
+        </shape>
+    </item>
+
+    <!-- 2. 顶部高光带：顶边最亮，向下快速渐隐，制造受光表现 -->
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="26dp" />
             <gradient
                 android:type="linear"
-                android:angle="315"
-                android:startColor="#0DFFFFFF"
-                android:centerColor="#73FFFFFF"
-                android:endColor="#F2FFFFFF" />
-        </shape>
-    </item>
-
-    <!-- 2. 极透玻璃本体：26% 白，壁纸清晰可见 -->
-    <item
-        android:bottom="1.6dp"
-        android:left="1.6dp"
-        android:right="1.6dp"
-        android:top="1.6dp">
-        <shape android:shape="rectangle">
-            <solid android:color="#42FFFFFF" />
-            <corners android:radius="24.4dp" />
-        </shape>
-    </item>
-
-    <!-- 3. 右上高光斑：中心在右上，是「光从右上来」的主要线索 -->
-    <item
-        android:bottom="1.6dp"
-        android:left="1.6dp"
-        android:right="1.6dp"
-        android:top="1.6dp">
-        <shape android:shape="rectangle">
-            <corners android:radius="24.4dp" />
-            <gradient
-                android:type="radial"
-                android:gradientRadius="170"
-                android:centerX="0.8"
-                android:centerY="0.16"
-                android:startColor="#8CFFFFFF"
-                android:centerColor="#24FFFFFF"
+                android:angle="270"
+                android:startColor="#F2FFFFFF"
+                android:centerColor="#4DFFFFFF"
                 android:endColor="#00FFFFFF" />
         </shape>
     </item>
 
-    <!-- 4. 左下极淡暗角：让明暗方向更明确 -->
-    <item
-        android:bottom="1.6dp"
-        android:left="1.6dp"
-        android:right="1.6dp"
-        android:top="1.6dp">
+    <!-- 3. 底部内阴影：极淡，让玻璃有下边缘厚度 -->
+    <item>
         <shape android:shape="rectangle">
-            <corners android:radius="24.4dp" />
+            <corners android:radius="26dp" />
             <gradient
-                android:type="radial"
-                android:gradientRadius="180"
-                android:centerX="0.12"
-                android:centerY="0.92"
-                android:startColor="#10000000"
-                android:endColor="#00000000" />
+                android:type="linear"
+                android:angle="90"
+                android:startColor="#00FFFFFF"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#121A2433" />
+        </shape>
+    </item>
+
+    <!-- 4. 亮白描边：底栏那一圈突出的亮边 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="26dp" />
+            <stroke
+                android:width="1.5dp"
+                android:color="#B8FFFFFF" />
         </shape>
     </item>
 

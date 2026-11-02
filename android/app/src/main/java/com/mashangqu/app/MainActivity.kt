@@ -118,14 +118,43 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 系统栏配色跟随页面背景。
+     * 系统栏配色跟随页面主题。
      *
-     * 之前用主题蓝（#4F6BED）导致上下各出现一条蓝色横条，与网页内容不搭。
-     * 现在改为与网页背景一致的浅灰 #EEF1F5 / 深色 #12161C，
-     * 并根据深浅调整状态栏图标颜色，避免白底白字或深底深字。
+     * 关键：不能只看系统深浅。
+     * App 内可以单独选「跟随系统 / 浅色 / 深色」，
+     * 若用户把 App 设成深色而系统是浅色，只看系统判断就会出现
+     * 顶部白条配深色页面（或反之）的割裂感。
+     *
+     * 因此：网页渲染完成后会通过 MashangquNative.setDarkMode()
+     * 把真实主题告诉原生层，这里先给一个按系统的初始值，
+     * 网页加载后再校正。
      */
     private fun setupSystemBars() {
-        val dark = isSystemDark()
+        applySystemBars(isSystemDark())
+    }
+
+    /** 供网页调用的原生方法 */
+    inner class NativeBridge {
+        @android.webkit.JavascriptInterface
+        fun openSettings() {
+            runOnUiThread { showSettingsDialog() }
+        }
+
+        /**
+         * 网页告知当前实际主题（深色 true / 浅色 false），
+         * 原生据此调整状态栏与导航栏，避免出现白条。
+         */
+        @android.webkit.JavascriptInterface
+        fun setDarkMode(dark: Boolean) {
+            runOnUiThread { applySystemBars(dark) }
+        }
+    }
+
+    /**
+     * 应用系统栏配色。
+     * @param dark 页面是否为深色主题
+     */
+    private fun applySystemBars(dark: Boolean) {
         val bg = if (dark) 0xFF12161C.toInt() else 0xFFEEF1F5.toInt()
 
         window.statusBarColor = bg
@@ -221,6 +250,24 @@ class MainActivity : AppCompatActivity() {
             blockNetworkImage = false
         }
 
+        /*
+         * 关掉 WebView 的过度滚动光晕/回弹。
+         * 默认行为是滚到顶或底时整块内容被拉动并显示灰色光晕，
+         * 与页面本身的玻璃质感不协调，直接禁用。
+         */
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+
+        /*
+         * 必须设置 WebChromeClient，否则网页里的 confirm() / alert() / prompt()
+         * 不会弹出任何对话框，而是静默返回 false 或空值。
+         *
+         * 这直接导致「删除」按钮失效：网页问「确定删除？」，WebView 直接
+         * 回答「取消」，代码就跳过了删除逻辑，表现为点了没反应。
+         *
+         * 用默认实现即可，它会把 confirm 转成系统原生对话框。
+         */
+        webView.webChromeClient = android.webkit.WebChromeClient()
+
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -237,6 +284,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 injectNativeBridge()
+                syncThemeFromPage()
             }
         }
 
@@ -246,7 +294,7 @@ class MainActivity : AppCompatActivity() {
     /**
      * 向网页注入原生桥接：
      *   1. 把服务地址与口令写入 localStorage，网页据此拼出 API 完整 URL
-     *   2. 暴露 openSettings() 让网页能调起原生设置对话框
+     *   2. 暴露 openSettings() 与 setDarkMode()，供网页回调原生能力
      */
     private fun injectNativeBridge() {
         val base = prefs.getString("base_url", "") ?: ""
@@ -261,22 +309,52 @@ class MainActivity : AppCompatActivity() {
                 localStorage.setItem('msq_server', $baseJs);
                 localStorage.setItem('msq_token', $tokenJs);
               } catch (e) {}
-              if (!window.__MASHANGQU_NATIVE__) {
-                window.__MASHANGQU_NATIVE__ = {
-                  openSettings: function(){ MashangquNative.openSettings(); },
-                  isNative: true
-                };
-              }
+              window.__MASHANGQU_NATIVE__ = {
+                openSettings: function(){ MashangquNative.openSettings(); },
+                setDarkMode: function(d){ MashangquNative.setDarkMode(!!d); },
+                isNative: true
+              };
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)
     }
 
-    /** 供网页调用的原生方法 */
-    inner class NativeBridge {
-        @android.webkit.JavascriptInterface
-        fun openSettings() {
-            runOnUiThread { showSettingsDialog() }
+    /**
+     * 读取网页当前实际主题，同步给系统栏。
+     *
+     * 为什么需要这一步：
+     *   injectNativeBridge 在 onPageFinished 时才执行，
+     *   而网页的 applyTheme 在脚本加载时（更早）就已经跑完，
+     *   那次调用因为没有桥接而丢失。所以在注入之后主动补读一次。
+     *
+     * 判断方式与网页一致：读 --bg 计算值的相对亮度。
+     */
+    private fun syncThemeFromPage() {
+        // 不用字符串模板里的美元符号做正则锚点，避免 Kotlin 与 JS 的 $ 转义冲突。
+        // 这里用 substr 截取前 7 个字符（形如 #12161c），再去掉 # 解析。
+        val js = """
+            (function(){
+              try {
+                var bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+                if (!bg) return 'unknown';
+                var hex = bg.replace('#', '').slice(0, 6);
+                if (hex.length !== 6) return 'unknown';
+                var n = parseInt(hex, 16);
+                if (isNaN(n)) return 'unknown';
+                var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+                var lum = (r * 299 + g * 587 + b * 114) / 1000;
+                return lum < 128 ? 'dark' : 'light';
+              } catch (e) { return 'unknown'; }
+            })();
+        """.trimIndent()
+
+        webView.evaluateJavascript(js) { result ->
+            val v = result?.trim('"')
+            when (v) {
+                "dark" -> applySystemBars(true)
+                "light" -> applySystemBars(false)
+                else -> Unit   // 读不到就保持现状
+            }
         }
     }
 
