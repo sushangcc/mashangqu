@@ -1,53 +1,81 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    小组件主背景：对齐系统文件夹的全透明玻璃。
+    小组件主背景：对齐 App 内的液态玻璃。
 
-    从截图里的系统文件夹提炼：
-      1. 底几乎完全透明，壁纸纹理清晰可见
-      2. 四周一圈很细的深色线勾出轮廓
-      3. 只有顶部一点点高光
+    网页端那套五要素里，小部件能做到的和做不到的：
 
-    关于 2px 模糊：
-      RemoteViews 无法对身后的背景做模糊。桌面小部件由启动器绘制，
-      拿不到壁纸像素，也不能申请 SurfaceControl 背景模糊。
-      系统文件夹能模糊是因为它属于启动器自己，能用系统内部能力；
-      第三方小部件没有这个权限，任何写法都绕不过去。
+      模糊    ✗ 做不到。桌面小部件由启动器绘制，拿不到壁纸像素，
+                也不能申请 SurfaceControl 背景模糊。系统文件夹能模糊
+                是因为它属于启动器自己。这是权限边界。
+      增色    ✗ 同上，backdrop-filter 的 saturate 也无效。
+      叠白    ✓ 可以做，靠低不透明度的白色底。
+      亮边    ✓ 可以做，layer-list 里叠渐变描边。
+      折射    ✗ 做不到，需要采样背景做位移映射。
 
-      这里用「极低不透明度 + 顶部微光」尽量接近玻璃观感。
+    所以这里做「叠白 + 亮边」两样，其余用渐变模拟：
+
+      1. 白色底       6%  几乎全透，能看到壁纸
+      2. 顶部受光     从顶向下衰减的白色渐变（模拟弧形高光）
+      3. 四边亮边     上亮下暗，形成厚度
+      4. 深色细描边   在任何壁纸上都能勾出轮廓
 
     XML 注释内不能出现连续两个减号。
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 1. 几乎全透明的底：2% 白 -->
+    <!-- 1. 白色底：6% 不透明度 -->
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#05FFFFFF" />
-            <corners android:radius="22dp" />
+            <solid android:color="#0FFFFFFF" />
+            <corners android:radius="24dp" />
         </shape>
     </item>
 
-    <!-- 2. 顶部微光：很窄的一段，向下快速消失 -->
+    <!-- 2. 顶部受光：模拟网页端的弧形高光 -->
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="22dp" />
+            <corners android:radius="24dp" />
             <gradient
                 android:type="linear"
                 android:angle="270"
-                android:startColor="#1FFFFFFF"
-                android:centerColor="#05FFFFFF"
+                android:startColor="#59FFFFFF"
+                android:centerColor="#1AFFFFFF"
                 android:endColor="#00FFFFFF" />
         </shape>
     </item>
 
-    <!-- 3. 深色细线：白壁纸上也能看清轮廓 -->
+    <!-- 3. 底部反光：从下边缘反射上来的一线光 -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:type="linear"
+                android:angle="90"
+                android:startColor="#00FFFFFF"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#1FFFFFFF" />
+        </shape>
+    </item>
+
+    <!-- 4. 亮边：内描边，顶亮底暗 -->
     <item>
         <shape android:shape="rectangle">
             <solid android:color="#00000000" />
-            <corners android:radius="22dp" />
+            <corners android:radius="24dp" />
+            <stroke
+                android:width="1.5dp"
+                android:color="#B3FFFFFF" />
+        </shape>
+    </item>
+
+    <!-- 5. 深色细描边：在最外圈，白壁纸上也能看清边界 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="24dp" />
             <stroke
                 android:width="1dp"
-                android:color="#21000000" />
+                android:color="#1F000000" />
         </shape>
     </item>
 

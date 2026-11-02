@@ -44,13 +44,44 @@
   --blob-ring-glow: rgba(255, 255, 255, .45);
   --blob-top-hi: rgba(255, 255, 255, .40);
   --blob-shadow: 0 3px 12px rgba(18, 30, 44, .14), inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -2px 6px rgba(18, 30, 44, .05);
-  /* 底栏材质：浅色下与 FAB 同款半透明白 */
-  --nav-bg: rgba(255, 255, 255, .52);
-  --bar-shadow: 0 8px 22px rgba(18, 30, 44, .20);
+  /*
+   * 底栏玻璃。
+   *
+   * 玻璃感的三个来源（都比之前加强）：
+   *   1. 白度    58%，太透就没有」玻璃」只剩「透明」
+   *   2. 边缘    顶部纯白 3px 亮线 + 底部深色 3px 暗线
+   *              一明一暗才产生厚度，这是最关键的
+   *   3. 受光    顶部弧形高光接近纯白
+   */
+  --nav-bg: rgba(255, 255, 255, .58);
   --nav-blur: 1px;
+  --nav-sat: 200%;
+  --nav-edge: rgba(255, 255, 255, .95);
+  --nav-shadow:
+    /* 顶边：3px 纯白亮线，最强的一笔 */
+    inset 0 3px 2px -1px rgba(255, 255, 255, 1),
+    /* 底边：深色暗线，与顶部形成厚度对比 */
+    inset 0 -3px 2px -1px rgba(18, 30, 44, .10),
+    /* 左右：较宽的亮边，模拟边缘聚光 */
+    inset 5px 0 8px -4px rgba(255, 255, 255, 1),
+    inset -5px 0 8px -4px rgba(255, 255, 255, 1),
+    /* 内发光：整块玻璃内部的柔和光感 */
+    inset 0 0 30px rgba(255, 255, 255, .30),
+    /* 外投影：浮起来 */
+    0 12px 30px -8px rgba(18, 30, 44, .28);
   /* 顶栏材质：与深色一致的低不透明度玻璃 */
-  --header-bg: rgba(239, 245, 252, .10);
-  --header-blur: 5px;
+  /* 顶栏玻璃：与底栏同源，白度略低 */
+  --header-bg: rgba(255, 255, 255, .50);
+  --header-blur: 3px;
+  --header-sat: 200%;
+  --header-edge: rgba(255, 255, 255, .80);
+  --header-shadow:
+    inset 0 -2px 1.5px -1px rgba(255, 255, 255, 1),
+    inset 0 2px 2px -1.5px rgba(255, 255, 255, .55),
+    inset 4px 0 7px -4px rgba(255, 255, 255, .85),
+    inset -4px 0 7px -4px rgba(255, 255, 255, .85),
+    inset 0 0 26px rgba(255, 255, 255, .22),
+    0 6px 20px -6px rgba(18, 30, 44, .18);
   /* 底栏未选中项的文字与图标颜色 */
   --nav-ink: #6f7889;
   /* 语义色底上的文字 */
@@ -147,10 +178,37 @@ html[data-theme="dark"] {
 
   /* 深色玻璃：极低不透明度 + 轻微模糊，既透又不糊 */
   --glass-blur: 4px;
-  --nav-bg: rgba(24, 32, 42, .05);
+  /*
+   * 深色玻璃：暗而透，靠深色底 + 微弱边缘光，不靠白色堆叠。
+   * 白色在深色背景上对比强烈，用多了会显得刺眼。
+   */
+  --nav-bg: rgba(26, 34, 46, .72);
   --nav-blur: 1px;
-  --header-bg: rgba(20, 26, 34, .05);
-  --header-blur: 4px;
+  --nav-sat: 130%;
+  --nav-edge: rgba(255, 255, 255, .10);
+  --nav-shadow:
+    /* 顶边：只留一线微光，不要亮条 */
+    inset 0 1px 0 rgba(255, 255, 255, .16),
+    /* 底边：几乎不可见的暗线 */
+    inset 0 -1px 0 rgba(0, 0, 0, .30),
+    /* 左右：极弱的边缘光 */
+    inset 2px 0 4px -3px rgba(255, 255, 255, .14),
+    inset -2px 0 4px -3px rgba(255, 255, 255, .14),
+    /* 内发光：很淡 */
+    inset 0 0 20px rgba(255, 255, 255, .03),
+    /* 外投影 */
+    0 10px 26px -8px rgba(0, 0, 0, .60);
+  --header-bg: rgba(22, 29, 39, .78);
+  --header-blur: 2px;
+  --header-sat: 130%;
+  --header-edge: rgba(255, 255, 255, .08);
+  --header-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, .12),
+    inset 0 1px 0 rgba(0, 0, 0, .35),
+    inset 2px 0 4px -3px rgba(255, 255, 255, .10),
+    inset -2px 0 4px -3px rgba(255, 255, 255, .10),
+    inset 0 0 20px rgba(255, 255, 255, .02),
+    0 6px 18px -6px rgba(0, 0, 0, .50);
   --nav-ink: #97A5B5;
   /* 深色下投影过重会让玻璃显得厚重，减到几乎不可见 */
   --bar-shadow: 0 4px 14px rgba(0, 0, 0, .18);
@@ -209,16 +267,88 @@ html::before {
 #app { max-width: 640px; margin: 0 auto; padding-bottom: calc(148px + var(--safe-bottom)); }
 
 /* ---------- 顶栏 ---------- */
+/*
+ * 顶栏：与底栏同一套液态玻璃材质。
+ *
+ * 五要素同底栏，但白度略低（50% vs 58%）、受光稍弱：
+ * 顶栏贴着屏幕顶部，视觉上应该更薄一些。
+ */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 20;
+
+  /* 模糊 + 增色 + 叠白 */
   background: var(--header-bg);
-  -webkit-backdrop-filter: saturate(var(--glass-sat)) blur(var(--header-blur));
-  backdrop-filter: saturate(var(--glass-sat)) blur(var(--header-blur));
+  -webkit-backdrop-filter: saturate(var(--header-sat)) blur(var(--header-blur));
+  backdrop-filter: saturate(var(--header-sat)) blur(var(--header-blur));
+
+  /* 底边细亮线 */
+  border-bottom: 1px solid var(--header-edge);
+
+  /* 亮边：底边最亮，两侧弱光 */
+  box-shadow: var(--header-shadow);
+
   padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 8px;
-  border-bottom: 1px solid var(--glass-edge);
-  box-shadow: 0 1px 0 var(--line), var(--glass-sheen);
+  overflow: hidden;
+}
+
+/* 弧形受光：顶部柔光，与底栏同源但更淡 */
+.app-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 140% 90% at 50% -30%,
+      rgba(255, 255, 255, .72) 0%,
+      rgba(255, 255, 255, .30) 30%,
+      rgba(255, 255, 255, .06) 58%,
+      transparent 78%
+    ),
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, .30) 0%,
+      transparent 6%,
+      transparent 94%,
+      rgba(255, 255, 255, .30) 100%
+    );
+  z-index: 0;
+}
+
+/* 内容压在受光层之上 */
+.app-header > * {
+  position: relative;
+  z-index: 1;
+}
+
+/*
+ * 深色下压暗顶栏的弧形受光。
+ * 浅色那套是给白玻璃调的，深色直接套会一片惨白。
+ */
+html[data-theme="dark"] .app-header::before {
+  background:
+    radial-gradient(ellipse 140% 90% at 50% -30%,
+      rgba(255, 255, 255, .16) 0%,
+      rgba(255, 255, 255, .05) 32%,
+      transparent 72%),
+    linear-gradient(90deg,
+      rgba(255, 255, 255, .10) 0%, transparent 6%,
+      transparent 94%, rgba(255, 255, 255, .10) 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .app-header::before {
+    background:
+      radial-gradient(ellipse 140% 90% at 50% -30%,
+        rgba(255, 255, 255, .16) 0%,
+        rgba(255, 255, 255, .05) 32%,
+        transparent 72%),
+      linear-gradient(90deg,
+        rgba(255, 255, 255, .10) 0%, transparent 6%,
+        transparent 94%, rgba(255, 255, 255, .10) 100%);
+  }
 }
 
 .header-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -258,23 +388,30 @@ html::before {
 .icon-btn:active { transform: scale(.9); background: var(--primary-grad); box-shadow: var(--glass-blob-shadow); }
 
 .search-row { display: flex; gap: 8px; margin-top: 10px; }
+
+/*
+ * 搜索框：与「待取/已取」标签行同一材质。
+ * 淡半透明底 + 内凹阴影，比原先的白玻璃更收敛，
+ * 整条顶栏的材质语言才统一。
+ */
 .search-row input {
   flex: 1;
-  border: 1px solid var(--glass-edge);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  border-radius: 14px;
   padding: 9px 12px;
   font-size: 14px;
-  background: var(--glass-raised);
+  background: var(--line);
   color: var(--text);
   outline: none;
-  box-shadow: var(--glass-sheen);
+  box-shadow: inset 0 1px 2px rgba(18, 30, 44, .07);
   transition: border-color .2s ease, box-shadow .2s ease, background .2s ease;
 }
 .search-row input::placeholder { color: var(--muted); }
+/* 聚焦：底色略提亮一档，不跳回纯白 */
 .search-row input:focus {
-  border-color: var(--primary);
-  background: var(--input-bg-focus);
-  box-shadow: 0 0 0 3px var(--line), var(--glass-sheen);
+  border-color: var(--glass-edge);
+  background: var(--glass-raised);
+  box-shadow: inset 0 1px 2px rgba(18, 30, 44, .07);
 }
 
 .btn-primary {
@@ -997,6 +1134,17 @@ code {
 }
 
 /* ---------- 底部导航 ---------- */
+/*
+ * 底栏：液态玻璃。
+ *
+ * 五要素逐项实现：
+ *   模糊   blur()      看出身后有内容但被糊化
+ *   增色   saturate()  颜色更艳，玻璃特有的通透感
+ *   叠白   极淡白蒙层
+ *   亮边   四边 inset 阴影
+ *   折射   Chromium 不支持 SVG 位移滤镜，
+ *          用多层内阴影 + 弧形高光近似「边缘厚度」
+ */
 .bottom-nav {
   position: fixed;
   left: 50%;
@@ -1009,18 +1157,147 @@ code {
   padding: 6px;
   border-radius: 34px;
   z-index: 35;
+
   /* 长按底栏不该弹出文本选择菜单，会干扰拖动 */
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: none;
-  /* 与 FAB 同材质：不用 backdrop blur（强模糊会把身后糊成均匀浅色，看起来反而不透明） */
+
+  /* 1 + 2 + 3：模糊、增色、叠白 */
   background: var(--nav-bg);
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--bar-shadow), var(--glass-sheen);
-  -webkit-backdrop-filter: saturate(var(--glass-sat)) blur(var(--nav-blur));
-  backdrop-filter: saturate(var(--glass-sat)) blur(var(--nav-blur));
+  -webkit-backdrop-filter: saturate(var(--nav-sat)) blur(var(--nav-blur));
+  backdrop-filter: saturate(var(--nav-sat)) blur(var(--nav-blur));
+
+  /* 外描边：极细白线勾出轮廓 */
+  border: 1px solid var(--nav-edge);
+
+  /* 4 + 5：亮边与厚度 */
+  box-shadow: var(--nav-shadow);
+}
+
+/*
+ * 弧形受光：玻璃顶面被照时，上半部有一层柔和亮区。
+ * 叠加在背景之上、内容之下。
+ */
+.bottom-nav::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    /*
+     * 主受光：顶部中央接近纯白，快速衰减。
+     * 这是玻璃感最直接的来源，比之前强了一倍多。
+     */
+    radial-gradient(
+      ellipse 120% 72% at 50% -14%,
+      rgba(255, 255, 255, 1) 0%,
+      rgba(255, 255, 255, .62) 22%,
+      rgba(255, 255, 255, .22) 44%,
+      rgba(255, 255, 255, .04) 62%,
+      transparent 76%
+    ),
+    /* 底部反光：从下边缘反射上来的光 */
+    radial-gradient(
+      ellipse 95% 46% at 50% 114%,
+      rgba(255, 255, 255, .38) 0%,
+      transparent 66%
+    ),
+    /* 左右两侧的竖向反光，强化边缘厚度 */
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, .45) 0%,
+      transparent 8%,
+      transparent 92%,
+      rgba(255, 255, 255, .45) 100%
+    );
+  pointer-events: none;
+  z-index: 0;
+}
+
+/*
+ * 边缘折射的近似：一圈渐变描边。
+ *
+ * 真折射是背景在边缘被压缩变亮，做不到弯曲，
+ * 但可以做出「边缘聚光的一条窄带」：
+ * 用 padding + mask 只保留边框区域，填充渐变。
+ */
+/*
+ * 深色下压暗弧形受光与边缘环。
+ *
+ * 浅色那套渐变是为白玻璃调的：顶部受光接近纯白、边缘环最高 100%。
+ * 直接套到深色背景上会一片惨白，所以深色单独给一套弱光参数。
+ *
+ * 两种情况都要覆盖：
+ *   1. 用户手动选深色  → html[data-theme="dark"]
+ *   2. 跟随系统且系统是深色 → prefers-color-scheme + 未手动指定
+ */
+html[data-theme="dark"] .bottom-nav::before {
+  background:
+    radial-gradient(ellipse 120% 72% at 50% -14%,
+      rgba(255, 255, 255, .20) 0%,
+      rgba(255, 255, 255, .07) 24%,
+      rgba(255, 255, 255, .02) 46%,
+      transparent 72%),
+    radial-gradient(ellipse 95% 46% at 50% 114%,
+      rgba(255, 255, 255, .06) 0%, transparent 66%);
+}
+html[data-theme="dark"] .bottom-nav::after {
+  background: linear-gradient(180deg,
+    rgba(255, 255, 255, .26) 0%,
+    rgba(255, 255, 255, .11) 12%,
+    rgba(255, 255, 255, .04) 46%,
+    rgba(255, 255, 255, .06) 80%,
+    rgba(255, 255, 255, .15) 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .bottom-nav::before {
+    background:
+      radial-gradient(ellipse 120% 72% at 50% -14%,
+        rgba(255, 255, 255, .20) 0%,
+        rgba(255, 255, 255, .07) 24%,
+        rgba(255, 255, 255, .02) 46%,
+        transparent 72%),
+      radial-gradient(ellipse 95% 46% at 50% 114%,
+        rgba(255, 255, 255, .06) 0%, transparent 66%);
+  }
+  html:not([data-theme="light"]) .bottom-nav::after {
+    background: linear-gradient(180deg,
+      rgba(255, 255, 255, .26) 0%,
+      rgba(255, 255, 255, .11) 12%,
+      rgba(255, 255, 255, .04) 46%,
+      rgba(255, 255, 255, .06) 80%,
+      rgba(255, 255, 255, .15) 100%);
+  }
+}
+
+.bottom-nav::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 2.5px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(255, 255, 255, .80) 10%,
+    rgba(255, 255, 255, .18) 42%,
+    rgba(255, 255, 255, .30) 78%,
+    rgba(255, 255, 255, .85) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 0;
 }
 
 /* 滑动指示块：弹簧超调 + 挤压回弹 = 水滴感 */
@@ -1281,15 +1558,43 @@ code {
 
     --glass-blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .20);
     /* 水滴：比底栏玻璃高 5%（底栏 .05，这里补偿到可见的 .10 与 .16） */
-    --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .10));
+    /* 深色下水滴贴合玻璃色调，不要纯白 */
+    --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .07));
     --blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .18);
 
     /* 深色玻璃：极低不透明度 + 轻微模糊，既透又不糊 */
   --glass-blur: 4px;
-  --nav-bg: rgba(24, 32, 42, .05);
-    --nav-blur: 1px;
-    --header-bg: rgba(20, 26, 34, .05);
-  --header-blur: 4px;
+  /*
+   * 深色玻璃：暗而透，靠深色底 + 微弱边缘光，不靠白色堆叠。
+   * 白色在深色背景上对比强烈，用多了会显得刺眼。
+   */
+  --nav-bg: rgba(26, 34, 46, .72);
+  --nav-blur: 1px;
+  --nav-sat: 130%;
+  --nav-edge: rgba(255, 255, 255, .10);
+  --nav-shadow:
+    /* 顶边：只留一线微光，不要亮条 */
+    inset 0 1px 0 rgba(255, 255, 255, .16),
+    /* 底边：几乎不可见的暗线 */
+    inset 0 -1px 0 rgba(0, 0, 0, .30),
+    /* 左右：极弱的边缘光 */
+    inset 2px 0 4px -3px rgba(255, 255, 255, .14),
+    inset -2px 0 4px -3px rgba(255, 255, 255, .14),
+    /* 内发光：很淡 */
+    inset 0 0 20px rgba(255, 255, 255, .03),
+    /* 外投影 */
+    0 10px 26px -8px rgba(0, 0, 0, .60);
+    --header-bg: rgba(22, 29, 39, .78);
+  --header-blur: 2px;
+  --header-sat: 130%;
+  --header-edge: rgba(255, 255, 255, .08);
+  --header-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, .12),
+    inset 0 1px 0 rgba(0, 0, 0, .35),
+    inset 2px 0 4px -3px rgba(255, 255, 255, .10),
+    inset -2px 0 4px -3px rgba(255, 255, 255, .10),
+    inset 0 0 20px rgba(255, 255, 255, .02),
+    0 6px 18px -6px rgba(0, 0, 0, .50);
   /* 深色下投影过重会让玻璃显得厚重，减到几乎不可见 */
   --bar-shadow: 0 4px 14px rgba(0, 0, 0, .18);
 

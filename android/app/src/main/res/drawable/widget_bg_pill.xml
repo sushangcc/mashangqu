@@ -1,17 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    胶囊按钮背景：与主面板一致的全透明 + 深色细线。
-    不用白底，避免在壁纸上出现实心块。
+    胶囊按钮：与主面板同一套玻璃叠层。
+    比主面板稍亮一档，形成「浮在玻璃上」的层次。
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 底：12% 白 -->
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#14FFFFFF" />
+            <solid android:color="#1FFFFFFF" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
+
+    <!-- 顶部受光 -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <gradient
+                android:type="linear"
+                android:angle="270"
+                android:startColor="#40FFFFFF"
+                android:centerColor="#0DFFFFFF"
+                android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+
+    <!-- 亮边 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
             <corners android:radius="14dp" />
             <stroke
                 android:width="1dp"
-                android:color="#1F000000" />
+                android:color="#80FFFFFF" />
         </shape>
     </item>
 
