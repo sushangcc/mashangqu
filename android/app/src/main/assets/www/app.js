@@ -795,10 +795,16 @@ async function loadAll({ silent = false } = {}) {
   }
 
   const before = new Set(state.items.map((i) => i.id));
-  state.items = data.items || [];
+  /*
+   * 先存全量到缓存，再按当前筛选生成显示列表。
+   * 直接赋 data.items 会把已取记录混进待取页。
+   */
+  saveCache(data.items || [], data.stores || [], data.stats || {});
+  const allItems = data.items || [];
+  state.items = filterLocally(allItems);
   state.stores = data.stores || [];
   state.stats = data.stats || state.stats;
-  const fresh = data.items.filter((i) => !before.has(i.id) && i.status === 'pending');
+  const fresh = allItems.filter((i) => !before.has(i.id) && i.status === 'pending');
   renderAll();
   // 「新到 N 个取件码」的屏幕提示会遮挡卡片，已按要求移除。
   // 系统通知（手机通知栏）不遮挡界面，保留。
@@ -845,7 +851,12 @@ function renderPage() {
   $('#profilePage').hidden = !isMine;
   $('#fab').hidden = isMine;
   $('#statusTabs').hidden = page === 'all';
-  $('#pageTitle').textContent = isMine ? '我的' : (page === 'all' ? '全部包裹' : '📦 码上取');
+  /*
+   * 三个页面标题统一带 📦 图标。
+   * 之前只有取件页有图标，全部页写「全部包裹」、我的页写「我的」，
+   * 切换时图标忽有忽无，看起来不连贯。
+   */
+  $('#pageTitle').textContent = isMine ? '📦 我的' : (page === 'all' ? '📦 全部包裹' : '📦 码上取');
   document.querySelectorAll('#bottomNav .nav-item').forEach((b) => {
     b.classList.toggle('active', b.dataset.page === page);
   });
@@ -2465,10 +2476,15 @@ async function syncNow({ quiet = false, skipProbe = false } = {}) {
      * 只传 sort 即可拿到全部记录。
      */
     const data = await api('/packages?sort=arrivedAt');
-    state.items = data.items || [];
+    /*
+     * 缓存存全量，显示用筛选后的子集。
+     * 这里若直接赋全量，待取页会出现已取卡片。
+     */
+    const allItems = data.items || [];
+    saveCache(allItems, data.stores || [], data.stats || {});
+    state.items = filterLocally(allItems);
     state.stores = data.stores || [];
     state.stats = data.stats || state.stats;
-    saveCache(state.items, state.stores, state.stats);
     setOffline(false);
     renderAll();
     return true;

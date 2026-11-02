@@ -2,20 +2,22 @@
 <!--
     桌面小组件声明。
 
-    关于拉伸：部分启动器在同时存在 targetCellWidth/Height 时会锁定尺寸，
-    导致无法拖动边缘调整。这里移除 targetCell 声明，改用
-    minWidth/minHeight + minResizeWidth/minResizeHeight 组合，
-    并保留 resizeMode，让启动器按格自由摆放、用户可手动拉伸。
+    尺寸对齐系统文件夹：
+      系统实测给出的 2×2 格子是 169 × 214 dp（密度 2.75 下 464 × 588 px）。
+      之前布局把面板写死成 158dp 正方形并居中，四周留白，
+      与系统文件夹的铺满格子视觉上对不齐。
 
-    minWidth/minHeight 采用官方公式 70×n−30（2 格 ≈ 110dp）。
-    minResizeWidth/Height 给更小的下限，避免卡住不能缩。
+      现在布局用 match_parent 铺满，minWidth/minHeight 按格子的短边设定，
+      让启动器分配同样的 2×2 区域，大小与位置就和文件夹一致了。
+
+      官方公式 70×n−30 只适用于近似值，实际以系统返回为准。
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_mashangqu"
-    android:minWidth="110dp"
-    android:minHeight="110dp"
-    android:minResizeWidth="70dp"
-    android:minResizeHeight="70dp"
+    android:minWidth="169dp"
+    android:minHeight="169dp"
+    android:minResizeWidth="169dp"
+    android:minResizeHeight="169dp"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen"

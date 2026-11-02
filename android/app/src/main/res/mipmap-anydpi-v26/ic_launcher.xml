@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    自适应图标。
+    背景与前景都使用整张图标图（各密度一份 PNG），
+    两层完全重合，合成结果就是原图本身。
+
+    这样做的原因：
+      自适应图标边缘会被启动器裁成圆形或圆角方形。
+      两层用同一张图时，裁掉的都是渐变底，箱子在中心不受影响，
+      也不会出现前景缩小后四周透出纯色底的接缝。
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <background android:drawable="@mipmap/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
 </adaptive-icon>

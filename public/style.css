@@ -8,7 +8,7 @@
    */
   --primary: #2b3a4d;
   /* 卡片左侧强调线：蓝色，与按钮的 --primary 解耦 */
-  --card-accent: #3b82f6;
+  --card-accent: #0782D8;
   --primary-ink: #1b2634;
   --primary-dark: #0e1723;
   --primary-soft: rgba(255, 255, 255, .55);
@@ -99,7 +99,7 @@ html[data-theme="dark"] {
   --line: rgba(255, 255, 255, .12);
 
   --primary: #d5dee8;
-  --card-accent: #60a5fa;
+  --card-accent: #0782D8;
   --primary-ink: #e8edf3;
   --primary-dark: #f2f6fa;
   --primary-soft: rgba(255, 255, 255, .10);
@@ -544,10 +544,9 @@ html::before {
 .card {
   background: var(--glass-surface);
   border: 1px solid var(--glass-edge);
-  border-left: 4px solid transparent;
   border-radius: var(--radius);
   box-shadow: var(--shadow), var(--glass-sheen);
-  padding: 13px 15px;
+  padding: 13px 15px 13px 17px;   /* 左侧多留 4px 给强调条 */
   cursor: pointer;
   position: relative;
   overflow: hidden;               /* 滑动提示条裁剪 */
@@ -555,8 +554,35 @@ html::before {
   transition: box-shadow .2s ease, background .2s ease;
 }
 .card:active { background: var(--glass-raised); box-shadow: var(--shadow-md), var(--glass-sheen); }
-.card.pending { border-left-color: var(--card-accent); }
-.card.picked { opacity: .72; border-left-color: #b8c2cf; background: var(--panel-bg-soft); }
+
+/*
+ * 左侧强调条。
+ *
+ * 用「整块覆盖 + 左边框」而不是一条独立的竖条：
+ * 伪元素铺满卡片、border-radius: inherit 继承卡片圆角，
+ * 只加 border-left，边框会顺着圆角曲线走，
+ * 左上与左下自然弯成圆弧，不会出现直角缺口。
+ */
+.card.pending::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border-left: 4px solid var(--card-accent);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.card.picked { opacity: .72; background: var(--panel-bg-soft); }
+.card.picked::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border-left: 4px solid rgba(184, 194, 207, .55);
+  box-sizing: border-box;
+  pointer-events: none;
+}
 
 /* 左滑"已取"提示条 */
 .swipe-hint {
@@ -1211,7 +1237,7 @@ code {
     --line: rgba(255, 255, 255, .12);
 
     --primary: #d5dee8;
-  --card-accent: #60a5fa;
+  --card-accent: #0782D8;
     --primary-ink: #e8edf3;
     --primary-dark: #f2f6fa;
     --primary-soft: rgba(255, 255, 255, .10);
