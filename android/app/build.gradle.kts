@@ -1,7 +1,20 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+/*
+ * 版本号自动递增：用构建时间生成，格式 MMDDHHmm。
+ * 例如 11021935 表示 11 月 2 日 19:35。
+ *
+ * 之前固定 versionCode = 1，无法从系统信息判断手机上的包
+ * 是不是最新编译的那一个，排查问题时容易混淆。
+ */
+val buildStamp = SimpleDateFormat("MMddHHmm", Locale.US).format(Date())
 
 android {
     namespace = "com.mashangqu.app"
@@ -11,8 +24,8 @@ android {
         applicationId = "com.mashangqu.app"
         minSdk = 26          // Android 8.0+（小米全系满足）
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildStamp.toInt()
+        versionName = "0.1." + buildStamp
     }
 
     buildTypes {

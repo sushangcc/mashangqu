@@ -82,11 +82,45 @@ class MashangquWidget : AppWidgetProvider() {
         }
 
         /**
+         * 由网页推送的本地统计，直接写入缓存并刷新界面。
+         *
+         * 与 refreshAsync 的区别：
+         *   refreshAsync  从服务端拉数据，离线时拿不到用户新加的内容
+         *   pushStats     由网页传入 App 内的真实数字，离线也能对齐
+         *
+         * 两者并存：网页在前台时以 pushStats 为准，
+         * 小部件自己定时刷新时走 refreshAsync。
+         */
+        fun pushStats(
+            context: Context,
+            pending: Int,
+            cainiao: Int,
+            duoduo: Int,
+            offline: Boolean
+        ) {
+            WidgetCache.savePushed(context, pending, cainiao, duoduo, offline)
+            updateAll(context)
+        }
+
+        /**
          * 在后台线程拉取数据 → 写缓存 → 回到主线程刷新界面。
          * 小组件刷新有系统时间限制（约 30 分钟一次），不能频繁请求。
+         *
+         * 与 pushStats 的关系：
+         *   App 在前台时网页会持续推送真实统计，那是最准的。
+         *   这里只在「推送数据已过期」时才去服务端拉，
+         *   避免用服务端的旧数据覆盖掉用户刚在离线状态下加的内容。
          */
         fun refreshAsync(context: Context) {
             val app = context.applicationContext
+
+            // 刚推送过的数据直接用，不去覆盖
+            val age = System.currentTimeMillis() - WidgetCache.updatedAt(app)
+            if (WidgetCache.pending(app) >= 0 && age < 60_000) {
+                updateAll(app)
+                return
+            }
+
             val prefs = Prefs.get(app)
             val base = prefs.getString("base_url", "") ?: ""
             val token = prefs.getString("token", "") ?: ""
@@ -97,7 +131,11 @@ class MashangquWidget : AppWidgetProvider() {
             thread {
                 try {
                     val r = ApiClient.fetchList(base, token, "pending")
-                    WidgetCache.save(app, r.stats, r.stores)
+                    // 拉取期间如果网页又推了新数据，就别覆盖
+                    val ageNow = System.currentTimeMillis() - WidgetCache.updatedAt(app)
+                    if (ageNow >= 60_000) {
+                        WidgetCache.save(app, r.stats, r.stores)
+                    }
                 } catch (e: Exception) {
                     WidgetCache.saveError(app, e.message ?: "网络错误")
                 }

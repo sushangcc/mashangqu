@@ -18,6 +18,7 @@ object WidgetCache {
     private const val KEY_DUODUO = "duoduo"
     private const val KEY_UPDATED = "updated_at"
     private const val KEY_ERROR = "last_error"
+    private const val KEY_OFFLINE = "offline"
 
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -41,6 +42,30 @@ object WidgetCache {
             .putInt(KEY_CAINIAO, cainiao)
             .putInt(KEY_DUODUO, duoduo)
             .putLong(KEY_UPDATED, System.currentTimeMillis())
+            .putBoolean(KEY_OFFLINE, false)
+            .remove(KEY_ERROR)
+            .apply()
+    }
+
+    /**
+     * 由网页推送的统计直接写入缓存。
+     *
+     * 数据来源是 App 内的真实数字（含离线时新加的记录），
+     * 所以不需要再按门店名分类，调用方已算好菜鸟与多多各自的待取数。
+     */
+    fun savePushed(
+        context: Context,
+        pending: Int,
+        cainiao: Int,
+        duoduo: Int,
+        offline: Boolean
+    ) {
+        prefs(context).edit()
+            .putInt(KEY_PENDING, pending)
+            .putInt(KEY_CAINIAO, cainiao)
+            .putInt(KEY_DUODUO, duoduo)
+            .putLong(KEY_UPDATED, System.currentTimeMillis())
+            .putBoolean(KEY_OFFLINE, offline)
             .remove(KEY_ERROR)
             .apply()
     }
@@ -55,4 +80,5 @@ object WidgetCache {
     fun duoduo(context: Context): Int = prefs(context).getInt(KEY_DUODUO, 0)
     fun updatedAt(context: Context): Long = prefs(context).getLong(KEY_UPDATED, 0L)
     fun lastError(context: Context): String = prefs(context).getString(KEY_ERROR, "") ?: ""
+    fun isOffline(context: Context): Boolean = prefs(context).getBoolean(KEY_OFFLINE, false)
 }

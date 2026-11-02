@@ -832,6 +832,42 @@ function renderAll() {
   renderList();
   renderPage();
   renderProfile();
+  pushStatsToWidget();
+}
+
+/**
+ * 把当前统计推送给桌面小部件。
+ *
+ * 为什么需要：
+ *   小部件原先只从服务端拉数据。离线时用户新加的取件码存在
+ *   localStorage 里，原生读不到，小部件数字就和 App 内对不上。
+ *
+ * 现在每次渲染完都推一份过去，小部件始终显示与 App 一致的数字，
+ * 在线离线都一样。浏览器里没有这个桥接，调用会直接跳过。
+ */
+function pushStatsToWidget() {
+  const bridge = window.__MASHANGQU_NATIVE__;
+  if (!bridge || typeof bridge.syncWidgetStats !== 'function') return;
+
+  try {
+    /*
+     * 统计按缓存里的全量算。
+     * 不能用 state.items，它已经按当前筛选（待取/门店/搜索）过滤过，
+     * 直接用它会让小部件的数字跟着筛选变。
+     */
+    const all = allCachedItems();
+    let pending = 0, cainiao = 0, duoduo = 0;
+    for (const it of all) {
+      if (it.status === 'picked') continue;
+      pending += 1;
+      const name = it.store || '';
+      if (name.includes('多多')) duoduo += 1;
+      else if (name.includes('菜鸟') || name.includes('驿站')) cainiao += 1;
+    }
+    bridge.syncWidgetStats(pending, cainiao, duoduo, isOffline());
+  } catch (e) {
+    /* 推送失败不影响界面 */
+  }
 }
 
 /* ---------- 页面路由（底栏：取件 / 全部 / 我的） ---------- */

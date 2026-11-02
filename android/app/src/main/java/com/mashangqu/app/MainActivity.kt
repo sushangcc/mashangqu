@@ -148,6 +148,32 @@ class MainActivity : AppCompatActivity() {
         fun setDarkMode(dark: Boolean) {
             runOnUiThread { applySystemBars(dark) }
         }
+
+        /**
+         * 网页把本地统计推送给桌面小部件。
+         *
+         * 为什么需要这条通道：
+         *   小部件原先只从服务端拉数据。离线时用户新加的取件码
+         *   存在 WebView 的 localStorage 里，原生读不到，
+         *   于是小部件数字和 App 内对不上。
+         *   现在网页每次数据变化都主动推一份过来，
+         *   小部件显示的数字始终与 App 内一致。
+         *
+         * @param pending  待取总数
+         * @param cainiao  菜鸟驿站待取数
+         * @param duoduo   多多驿站待取数
+         * @param offline  当前是否离线
+         */
+        @android.webkit.JavascriptInterface
+        fun syncWidgetStats(pending: Int, cainiao: Int, duoduo: Int, offline: Boolean) {
+            runOnUiThread {
+                try {
+                    MashangquWidget.pushStats(this@MainActivity, pending, cainiao, duoduo, offline)
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_WIDGET", "pushStats failed: ${e.message}")
+                }
+            }
+        }
     }
 
     /**
@@ -312,6 +338,9 @@ class MainActivity : AppCompatActivity() {
               window.__MASHANGQU_NATIVE__ = {
                 openSettings: function(){ MashangquNative.openSettings(); },
                 setDarkMode: function(d){ MashangquNative.setDarkMode(!!d); },
+                syncWidgetStats: function(p, c, d, off){
+                  MashangquNative.syncWidgetStats(p|0, c|0, d|0, !!off);
+                },
                 isNative: true
               };
             })();
