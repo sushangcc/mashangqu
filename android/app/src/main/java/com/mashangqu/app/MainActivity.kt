@@ -177,22 +177,51 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 应用系统栏配色。
+     * 应用系统栏配色：透明，直接显示页面内容。
+     *
+     * 之前用不透明色（深色 #12161C / 浅色 #EEF1F5）填充，
+     * 屏幕上出现上下两条实心色带，与页面的玻璃效果脱节。
+     *
+     * 改法分三步：
+     *   1. 栏本身设为全透明（TRANSPARENT），不再画底色
+     *   2. 让内容延伸到系统栏区域（edge-to-edge）
+     *   3. 图标颜色跟随主题，保证在任意背景上都看得清
+     *
+     * 注意第 2 步需要同时处理 Android 15（API 35）的新行为：
+     * 从 Android 15 起 edge-to-edge 是默认值，强制设置会失效，
+     * 只能用 WindowCompat 逐版本适配。
+     *
      * @param dark 页面是否为深色主题
      */
     private fun applySystemBars(dark: Boolean) {
-        val bg = if (dark) 0xFF12161C.toInt() else 0xFFEEF1F5.toInt()
+        // 1. 系统栏透明
+        @Suppress("DEPRECATION")
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
 
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
+        // 2. 内容延伸到系统栏后面
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        var flags = window.decorView.systemUiVisibility
-        flags = if (dark) {
-            flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
-        } else {
-            flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        /*
+         * 3. 图标颜色。
+         *    LIGHT_STATUS_BAR 表示「浅色背景 + 深色图标」，
+         *    深色主题下要关掉它，否则深色图标压在深色内容上看不见。
+         */
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
         }
-        window.decorView.systemUiVisibility = flags
+
+        /*
+         * 导航栏在部分 MIUI 版本上仍会画一层半透明底，
+         * 用 CONTRAST_ENFORCEMENT 关掉系统强制加的对比度遮罩。
+         * 该 API 从 Android 10 才有，低版本忽略即可。
+         */
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            window.isNavigationBarContrastEnforced = false
+        }
     }
 
     private fun isSystemDark(): Boolean {
@@ -343,6 +372,47 @@ class MainActivity : AppCompatActivity() {
                 },
                 isNative: true
               };
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+
+        // 注入安全区数值（系统栏高度）
+        injectSafeArea()
+    }
+
+    /**
+     * 把系统栏的实际高度写进页面的 CSS 变量。
+     *
+     * 为什么需要：
+     *   页面里用的是 env(safe-area-inset-top/bottom)，这是 iOS Safari
+     *   的特性，Android WebView 不支持，取到的值永远是 0。
+     *   系统栏改成透明、内容延伸到栏后面之后，页面必须知道要空出多少，
+     *   否则顶栏会被状态栏盖住、底栏会被导航条盖住。
+     *
+     * 做法：读系统栏的 insets，转成 CSS 变量 --safe-top / --safe-bottom，
+     * 页面的 calc() 里优先用这两个变量。
+     */
+    private fun injectSafeArea() {
+        val rootInsets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
+        if (rootInsets == null) {
+            // 窗口还没attach，稍后再试一次
+            window.decorView.post { injectSafeArea() }
+            return
+        }
+
+        val bars = rootInsets.getInsets(
+            androidx.core.view.WindowInsetsCompat.Type.systemBars()
+        )
+        val density = resources.displayMetrics.density
+        val topDp = (bars.top / density)
+        val bottomDp = (bars.bottom / density)
+
+        val js = """
+            (function(){
+              try {
+                document.documentElement.style.setProperty('--inset-top', '${topDp}px');
+                document.documentElement.style.setProperty('--inset-bottom', '${bottomDp}px');
+              } catch (e) {}
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)

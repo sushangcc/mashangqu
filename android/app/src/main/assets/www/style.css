@@ -109,7 +109,20 @@
   --glow-top: #e2e7ee;
   /* 水滴弹性曲线 */
   --spring: cubic-bezier(.34, 1.56, .64, 1);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /*
+   * 安全区。
+   *
+   * env(safe-area-inset-*) 是 iOS Safari 的特性，Android WebView
+   * 不支持，取到的值永远是 0。系统栏改成透明、内容延伸到栏后面之后，
+   * 没有这个数值就会出现顶栏被状态栏盖住、底栏被导航条盖住。
+   *
+   * 原生层在页面加载后注入 --inset-top / --inset-bottom 的真实像素值
+   * （见 MainActivity.injectSafeArea），这里优先取注入值，
+   * 取不到时退回 env()，再退回 0，浏览器访问也不受影响。
+   */
+  --safe-top: var(--inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--inset-bottom, env(safe-area-inset-bottom, 0px));
 
   color-scheme: light;
 }
@@ -289,7 +302,12 @@ html::before {
   /* 亮边：底边最亮，两侧弱光 */
   box-shadow: var(--header-shadow);
 
-  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 8px;
+  /*
+   * 顶部内边距含安全区。
+   * 系统栏透明后内容会延伸到状态栏后面，靠这里的 --safe-top
+   * 把顶栏内容压到状态栏下方。浏览器里这个变量退回 env() 或 0。
+   */
+  padding: calc(10px + var(--safe-top)) 14px 8px;
   overflow: hidden;
 }
 
@@ -1408,7 +1426,17 @@ html[data-theme="dark"] .bottom-nav::after {
 
 /* ---------- 我的页 ---------- */
 .profile {
-  padding: 16px 14px 0;
+  /*
+   * 顶部内边距含安全区。
+   *
+   * 「我的」页没有顶栏，内容直接贴屏幕顶部。
+   * 系统栏改成透明、内容延伸到栏后面之后，
+   * 不补这段间距就会和状态栏重叠。
+   *
+   * 取件/全部页的 --safe-top 由顶栏的 padding 承担，
+   * 这里要单独加，否则只有「我的」页会撞上通知栏。
+   */
+  padding: calc(16px + var(--safe-top)) 14px 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
