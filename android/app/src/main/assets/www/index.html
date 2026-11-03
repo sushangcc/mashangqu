@@ -34,6 +34,16 @@
         <span id="connState" class="conn-state online" title="连接状态">
           <i class="conn-dot"></i><span id="connText">在线</span>
         </span>
+        <!--
+          Tailscale 快捷按钮：离线时出现，点击跳到 Tailscale 建立 VPN。
+          VPN 已连接时自动隐藏（此时应该能直接访问服务）。
+        -->
+        <button id="btnTailscale" class="tailscale-btn" hidden title="连接 Tailscale" aria-label="连接 Tailscale">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
+            <path d="M7 12h10M12 7v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
         <button id="btnRefresh" class="icon-btn" title="同步数据" aria-label="同步数据">⟳</button>
       </div>
     </div>

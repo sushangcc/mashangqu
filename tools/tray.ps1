@@ -1,4 +1,4 @@
-# 注意：本文件必须保存为 UTF-8 with BOM（PowerShell 5.1 依赖 BOM 识别 UTF-8）
+﻿# 注意：本文件必须保存为 UTF-8 with BOM（PowerShell 5.1 依赖 BOM 识别 UTF-8）
 # 若无 BOM，Windows PowerShell 会按 GBK 解析，导致中文乱码与语法错误
 # 快递码集合 —— 系统托盘启动器
 # 双击运行可显示托盘图标；开机时由启动项自动调用

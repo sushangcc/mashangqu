@@ -405,6 +405,29 @@ html[data-theme="dark"] .app-header::before {
 }
 .icon-btn:active { transform: scale(.9); background: var(--primary-grad); box-shadow: var(--glass-blob-shadow); }
 
+/*
+ * Tailscale 快捷按钮。
+ * 与 icon-btn 同尺寸同材质，但用强调色描边，和普通按钮区分开。
+ * 只在离线且 VPN 未连接时显示。
+ */
+.tailscale-btn {
+  border: 1px solid var(--card-accent);
+  background: var(--glass-btn);
+  color: var(--card-accent);
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow), var(--glass-sheen);
+  transition: transform .3s var(--spring), background .25s ease;
+  flex: none;
+}
+.tailscale-btn:active { transform: scale(.9); background: var(--glass-raised); }
+.tailscale-btn[hidden] { display: none; }
+
 .search-row { display: flex; gap: 8px; margin-top: 10px; }
 
 /*

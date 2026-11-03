@@ -472,6 +472,26 @@ function renderConnState() {
     wrap.title = '已连接服务器';
   }
   renderCfgServerBtn();
+  renderTailscaleBtn();
+}
+
+/**
+ * Tailscale 快捷按钮。
+ *
+ * 显示条件：离线 + 在 App 外壳内。
+ * 在线时不显示，因为能连上就说明网络通路没问题。
+ *
+ * 点击后调用原生打开 Tailscale。做不到真正后台建立 VPN：
+ * Android 不允许第三方 App 替别的 App 启动 VpnService，
+ * 只能唤起它的界面，由用户点一下连接。
+ */
+function renderTailscaleBtn() {
+  const btn = $('#btnTailscale');
+  if (!btn) return;
+
+  const native = window.__MASHANGQU_NATIVE__;
+  const canOpen = !!(native && typeof native.openTailscale === 'function');
+  btn.hidden = !(offlineMode && canOpen);
 }
 
 /**
@@ -759,15 +779,20 @@ async function loadAll({ silent = false } = {}) {
     // 无缓存才继续走网络（首次使用连服务器的情况）
   }
 
-  const params = new URLSearchParams();
-  if (state.filter.status) params.set('status', state.filter.status);
-  if (state.filter.store) params.set('store', state.filter.store);
-  if (state.filter.q) params.set('q', state.filter.q);
-  params.set('sort', state.filter.sort);
-
+  /*
+   * 只向服务端要「全部」数据，筛选在本地做。
+   *
+   * 之前的做法是把当前筛选条件带给服务端，只拿回子集再存进缓存，
+   * 结果缓存里只有当前页面的记录：
+   *   在「待取」页同步 → 缓存里没有已取的，离线时翻不到
+   *   在「已取」页同步 → 反之
+   * 离线是主要用法，缓存必须始终是完整的。
+   *
+   * 代价是每次多传一点数据，目前几十条量级可以忽略。
+   */
   let data;
   try {
-    data = await api('/packages?' + params.toString());
+    data = await api('/packages?status=all');
     setOffline(false);
     saveCache(data.items || [], data.stores || [], data.stats || {});
   } catch (err) {
@@ -796,7 +821,7 @@ async function loadAll({ silent = false } = {}) {
 
   const before = new Set(state.items.map((i) => i.id));
   /*
-   * 先存全量到缓存，再按当前筛选生成显示列表。
+   * 缓存已在上面存过全量。这里只按当前筛选生成显示列表，
    * 直接赋 data.items 会把已取记录混进待取页。
    */
   saveCache(data.items || [], data.stores || [], data.stats || {});
@@ -1688,17 +1713,43 @@ async function parseBatch() {
     }
   }
   state.batchResults = results;
+  renderBatchPreview();
   const okCount = state.batchResults.filter((r) => r.ok).length;
+  toast('解析完成：成功 ' + okCount + ' 条' + (state.batchResults.length - okCount ? '，失败 ' + (state.batchResults.length - okCount) + ' 条' : ''));
+}
+
+/**
+ * 渲染短信解析预览。
+ *
+ * 抽成独立函数，因为教学/修正保存后要重新画一遍：
+ * 用户改了门店，预览行必须立刻反映新值，
+ * 否则点「确认添加」用的还是旧数据。
+ */
+function renderBatchPreview() {
   const wrap = $('#batchPreview');
+  if (!wrap) return;
+
   wrap.innerHTML = state.batchResults.map((r, i) => {
     if (r.ok) {
-      return `<div class="preview-row"><span class="pc">${esc(r.code)}</span><span class="ps">${esc(r.store || '未指定门店')}${r.carrier ? ' · ' + esc(r.carrier) : ''}${r.tracking ? ' · ' + esc(r.tracking) : ''}</span><span style="color:var(--ok)">✓</span></div>`;
+      /*
+       * 识别成功也带「修正」按钮。
+       *
+       * 原因：解析器能认出取件码，但门店常常认不出来，
+       * 落库后要再去列表里改，很麻烦。
+       * 这里允许在确认之前就把门店、取件码一并改掉。
+       */
+      const storeTxt = r.store || '未指定门店';
+      return `<div class="preview-row"><span class="pc">${esc(r.code)}</span><span class="ps">${esc(storeTxt)}${r.carrier ? ' · ' + esc(r.carrier) : ''}${r.tracking ? ' · ' + esc(r.tracking) : ''}</span><button class="btn-copy" data-teach="${i}">修正</button><span style="color:var(--ok)">✓</span></div>`;
     }
     return `<div class="preview-row fail"><span class="pc">—</span><span class="ps">${esc(r.line || '')}</span><button class="btn-copy" data-teach="${i}">教学</button></div>`;
   }).join('');
-  $('#btnBatchAdd').hidden = okCount === 0;
-  $('#btnBatchAdd').textContent = '确认添加 ' + okCount + ' 条';
-  toast('解析完成：成功 ' + okCount + ' 条' + (state.batchResults.length - okCount ? '，失败 ' + (state.batchResults.length - okCount) + ' 条' : ''));
+
+  const okCount = state.batchResults.filter((r) => r.ok).length;
+  const addBtn = $('#btnBatchAdd');
+  if (addBtn) {
+    addBtn.hidden = okCount === 0;
+    addBtn.textContent = '确认添加 ' + okCount + ' 条';
+  }
 }
 
 async function confirmBatch() {
@@ -1752,10 +1803,10 @@ async function confirmBatch() {
 }
 
 /* ---------- AI 教学（自定义识别规则） ---------- */
-function openTeach(line) {
+function openTeach(line, preset) {
   $('#teachSample').value = line || '';
-  $('#teachCode').value = '';
-  $('#teachStore').value = '';
+  $('#teachCode').value = (preset && preset.code) || '';
+  $('#teachStore').value = (preset && preset.store) || '';
   $('#teachResult').textContent = '';
   openSheet('sheetTeach');
 }
@@ -1787,6 +1838,19 @@ async function teachSave() {
     '✅ 已记住：' + (saved.codeBefore || '开头') + '『取件码』' + (saved.codeAfter || '结尾');
   toast('已记住这类短信格式 🎓');
   renderRules();
+
+  /*
+   * 重新解析一遍预览。
+   * 修正模式下用户可能改了门店，需要立刻反映到预览行，
+   * 否则确认添加时用的还是旧门店。
+   */
+  const batchText = $('#batchText');
+  if (batchText && batchText.value.trim()) {
+    try {
+      state.batchResults = parseLocally(batchText.value);
+      renderBatchPreview();
+    } catch (e) { /* 重解析失败不影响规则保存 */ }
+  }
 
   // 联网时同步给服务端（失败不影响本地）
   if (!isOffline()) {
@@ -2040,6 +2104,21 @@ function bindEvents() {
 
   // 顶栏
   // 同步按钮：统一走 syncNow，与轮询、启动流程保持一致
+  /*
+   * Tailscale 快捷入口。
+   * 只在离线时可见（由 renderTailscaleBtn 控制）。
+   * 点击后由原生层唤起 Tailscale，用户点一下连接后
+   * 回到 App 点同步即可。
+   */
+  $('#btnTailscale').addEventListener('click', () => {
+    const native = window.__MASHANGQU_NATIVE__;
+    if (native && typeof native.openTailscale === 'function') {
+      native.openTailscale();
+    } else {
+      toast('请在系统中打开 Tailscale 并连接');
+    }
+  });
+
   $('#btnRefresh').addEventListener('click', async () => {
     const btn = $('#btnRefresh');
     if (btn.disabled) return;
@@ -2287,12 +2366,23 @@ function bindEvents() {
   $('#btnBatchParse').addEventListener('click', () => parseBatch().catch((e) => toast('解析失败：' + e.message)));
   $('#btnBatchAdd').addEventListener('click', () => confirmBatch().catch((e) => toast('添加失败：' + e.message)));
 
-  // AI 教学
+  // 教学 / 修正
   $('#batchPreview').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-teach]');
     if (!btn) return;
-    const r = state.batchResults[Number(btn.dataset.teach)];
-    if (r) openTeach(r.line || '');
+    const i = Number(btn.dataset.teach);
+    const r = state.batchResults[i];
+    if (!r) return;
+    /*
+     * 成功行进入「修正」模式：预填已认出的取件码与门店，
+     * 用户补上门店后点保存，同时也生成一条教学规则，
+     * 下次遇到同样文本就能直接认出。
+     */
+    if (r.ok) {
+      openTeach(r.line || '', { code: r.code, store: r.store });
+    } else {
+      openTeach(r.line || '');
+    }
   });
   $('#btnTeachSave').addEventListener('click', () => teachSave().catch((e) => toast('保存失败：' + e.message)));
   $('#rulesList').addEventListener('click', async (e) => {

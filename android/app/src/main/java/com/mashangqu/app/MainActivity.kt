@@ -51,6 +51,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 首次启动写入默认的服务地址与口令，之后用户可在设置里改
+        Prefs.ensureDefaults(this)
         prefs = Prefs.get(this)
         setupSystemBars()
         buildUi()
@@ -147,6 +149,48 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun setDarkMode(dark: Boolean) {
             runOnUiThread { applySystemBars(dark) }
+        }
+
+        /**
+         * 唤起 Tailscale。
+         *
+         * 做不到真正在后台建立 VPN 连接：
+         * Android 的 VpnService 由系统把守，第三方 App 无法替别的 App 启动，
+         * 这是安全设计，不是权限不够。
+         * 所以只能打开它的界面，由用户点一下「连接」。
+         *
+         * 依次尝试几个已知的包名，覆盖不同分发渠道：
+         *   com.tailscale.ipn         Play 商店版
+         *   com.tailscale.ipn.mdm     企业版
+         */
+        @android.webkit.JavascriptInterface
+        fun openTailscale() {
+            runOnUiThread {
+                val candidates = listOf(
+                    "com.tailscale.ipn",
+                    "com.tailscale.ipn.mdm",
+                )
+
+                for (pkg in candidates) {
+                    val launch = packageManager.getLaunchIntentForPackage(pkg)
+                    if (launch != null) {
+                        try {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(launch)
+                            return@runOnUiThread
+                        } catch (e: Exception) {
+                            android.util.Log.w("MSQ_TAILSCALE", "启动 $pkg 失败: ${e.message}")
+                        }
+                    }
+                }
+
+                // 没装或打不开：提示用户
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "未检测到 Tailscale，请先安装",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
         }
 
         /**
@@ -367,6 +411,7 @@ class MainActivity : AppCompatActivity() {
               window.__MASHANGQU_NATIVE__ = {
                 openSettings: function(){ MashangquNative.openSettings(); },
                 setDarkMode: function(d){ MashangquNative.setDarkMode(!!d); },
+                openTailscale: function(){ MashangquNative.openTailscale(); },
                 syncWidgetStats: function(p, c, d, off){
                   MashangquNative.syncWidgetStats(p|0, c|0, d|0, !!off);
                 },
