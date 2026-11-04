@@ -168,11 +168,12 @@ class MashangquWidget : AppWidgetProvider() {
                 }
             )
 
-            // 两个驿站按钮：带各自待取数
-            val cainiao = WidgetCache.cainiao(context)
-            val duoduo = WidgetCache.duoduo(context)
-            views.setTextViewText(R.id.widgetCainiao, "菜鸟 $cainiao")
-            views.setTextViewText(R.id.widgetDuoduo, "多多 $duoduo")
+            /*
+             * 两个驿站按钮只作跳转入口，不再显示各自的待取数。
+             * 总数已经在上方的大数字里，下面再报两个分会造成信息重复。
+             */
+            views.setTextViewText(R.id.widgetCainiao, "菜鸟")
+            views.setTextViewText(R.id.widgetDuoduo, "多多")
 
             // 点击主区域 → 打开 App
             val openApp = PendingIntent.getActivity(

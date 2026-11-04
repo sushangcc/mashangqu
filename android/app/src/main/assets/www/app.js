@@ -455,6 +455,7 @@ function applyCacheToState() {
 function renderConnState() {
   const wrap = $('#connState');
   const txt = $('#connText');
+  const link = $('#connLink');
   if (!wrap || !txt) return;
   const pending = queueLength();
   wrap.classList.remove('online', 'offline', 'pending');
@@ -471,44 +472,16 @@ function renderConnState() {
     txt.textContent = '在线';
     wrap.title = '已连接服务器';
   }
-  renderCfgServerBtn();
-  renderTailscaleBtn();
-}
 
-/**
- * Tailscale 快捷按钮。
- *
- * 显示条件：离线 + 在 App 外壳内。
- * 在线时不显示，因为能连上就说明网络通路没问题。
- *
- * 点击后调用原生打开 Tailscale。做不到真正后台建立 VPN：
- * Android 不允许第三方 App 替别的 App 启动 VpnService，
- * 只能唤起它的界面，由用户点一下连接。
- */
-function renderTailscaleBtn() {
-  const btn = $('#btnTailscale');
-  if (!btn) return;
-
-  const native = window.__MASHANGQU_NATIVE__;
-  const canOpen = !!(native && typeof native.openTailscale === 'function');
-  btn.hidden = !(offlineMode && canOpen);
-}
-
-/**
- * 「配置服务地址」入口。
- *
- * 只在 App 外壳（file://）里出现，且满足任一条件：
- *   - 尚未配置服务地址
- *   - 已配置但连不上（填错了、服务器没开）
- * 浏览器访问时页面与 API 同源，不需要这个入口，始终隐藏。
- *
- * 这样「填错了」也能随时改，不会出现找不到入口的死角。
- */
-function renderCfgServerBtn() {
-  const btn = $('#btnCfgServer');
-  if (!btn) return;
-  const need = isNativeShell() && (!apiBase() || offlineMode);
-  btn.hidden = !need;
+  /*
+   * 「连接服务器」只在离线时追加在状态文字右侧。
+   * 在线时不显示，也不占位。
+   *
+   * 点击唤起 Tailscale 建立 VPN，连上后回来点同步即可。
+   */
+  if (link) {
+    link.hidden = !(offlineMode && isNativeShell());
+  }
 }
 
 /** 离线提示条 */
@@ -583,10 +556,19 @@ async function mutate(path, method, body, op, localId) {
   }
 }
 
-/** 本地重算统计（离线乐观更新后调用，避免数字不准） */
+/**
+ * 本地重算统计（离线乐观更新后调用，避免数字不准）。
+ *
+ * 必须基于缓存全量而不是 state.items：
+ *   state.items 是当前筛选（待取/已取/门店/搜索）后的子集。
+ *   之前用它重算，导致停在「已取」页时 pending 被算成 0，
+ *   「我的」页三个统计卡跟着错。
+ */
 function recalcStats() {
+  const cached = readCache();
+  const all = (cached && Array.isArray(cached.items)) ? cached.items : state.items;
   let pending = 0, picked = 0;
-  for (const p of state.items) {
+  for (const p of all) {
     if (p.status === 'picked') { picked += 1; continue; }
     pending += 1;
   }
@@ -1165,12 +1147,17 @@ function renderList() {
     el.className = 'card ' + (p.status === 'picked' ? 'picked' : 'pending');
     el.dataset.id = p.id;
     el.innerHTML = cardInnerHTML(p);
-    if (p.status === 'pending') {
-      // 待取卡片支持左滑标记已取
-      enableSwipe(el, () => pickPackage(p), () => openDetail(p.id));
-    } else {
-      el.addEventListener('click', () => openDetail(p.id));
-    }
+    /*
+     * 双向滑动：
+     *   左滑 → 标记已取（待取卡片）
+     *   右滑 → 删除（任何卡片）
+     */
+    enableSwipe(
+      el,
+      () => (p.status === 'pending' ? pickPackage(p) : null),
+      () => openDetail(p.id),
+      () => deletePackage(p)
+    );
     list.appendChild(el);
   }
 }
@@ -1178,6 +1165,7 @@ function renderList() {
 function cardInnerHTML(p) {
   const exp = expiryInfo(p);
   return `<div class="swipe-hint">已取 ✓</div>
+    <div class="swipe-hint-del">删除 🗑</div>
     <div class="card-top">
       <span class="store">${esc(p.store || '未指定门店')}</span>
       <span class="expiry ${exp.cls}">${exp.text}</span>
@@ -1195,13 +1183,31 @@ function cardInnerHTML(p) {
 }
 
 /* 左滑标记已取（触屏 + 鼠标统一用 Pointer Events） */
-function enableSwipe(el, onPick, onClick) {
+function enableSwipe(el, onPick, onClick, onDelete) {
   let startX = null;
   let startY = null;
   let dx = 0;
   let moved = false;
   const hint = el.querySelector('.swipe-hint');
-  const setHint = (v) => { if (hint) hint.style.opacity = String(v); };
+  const hintDel = el.querySelector('.swipe-hint-del');
+
+  /* 按方向显示对应提示，另一侧隐藏 */
+  const setHint = (v, dir) => {
+    if (hint) hint.style.opacity = dir === 'left' ? String(v) : '0';
+    if (hintDel) hintDel.style.opacity = dir === 'right' ? String(v) : '0';
+  };
+
+  /*
+   * 释放指针捕获。
+   *
+   * 不释放的话，卡片会一直占着这个 pointerId，
+   * 之后弹出的确认框按钮收不到 click —— 表现为「按钮点了没反应」。
+   */
+  const releaseCapture = (e) => {
+    if (el.releasePointerCapture && e && e.pointerId != null) {
+      try { el.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    }
+  };
 
   el.addEventListener('pointerdown', (e) => {
     startX = e.clientX;
@@ -1209,40 +1215,56 @@ function enableSwipe(el, onPick, onClick) {
     dx = 0;
     moved = false;
     el.style.transition = 'none';
-    if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
   });
+
   el.addEventListener('pointermove', (e) => {
     if (startX === null) return;
     const mx = e.clientX - startX;
     const my = e.clientY - startY;
+
     // 纵向滚动优先：手势以纵向为主则放弃，交给页面滚动
     if (Math.abs(my) > Math.abs(mx) && Math.abs(my) > 10) {
       startX = null;
       el.style.transform = '';
-      setHint(0);
+      setHint(0, '');
       return;
     }
-    dx = Math.max(-220, Math.min(80, mx)); // 只允许左滑
+
+    /* 左滑到 -220（取件），右滑到 +220（删除） */
+    dx = Math.max(-220, Math.min(220, mx));
     if (Math.abs(dx) > 8) moved = true;
     el.style.transform = 'translateX(' + dx + 'px)';
-    setHint(dx < 0 ? Math.min(1, -dx / 120) : 0);
+
+    if (dx < 0) setHint(Math.min(1, -dx / 120), 'left');
+    else setHint(Math.min(1, dx / 120), 'right');
   });
+
   const end = () => {
     if (startX === null) return;
     startX = null;
+
     if (dx < -80) {
+      /* 左滑够远 → 取件 */
       el.style.transition = 'transform .25s ease';
       el.style.transform = 'translateX(-120%)';
-      setHint(0);
+      setHint(0, '');
       onPick();
+    } else if (dx > 80 && onDelete) {
+      /* 右滑够远 → 删除 */
+      el.style.transition = 'transform .25s ease';
+      el.style.transform = 'translateX(120%)';
+      setHint(0, '');
+      onDelete();
     } else {
+      /* 不够远 → 弹回 */
       el.style.transition = 'transform .2s ease';
       el.style.transform = '';
-      setHint(0);
+      setHint(0, '');
       setTimeout(() => { el.style.transition = ''; }, 220);
     }
     dx = 0;
   };
+
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', () => {
     startX = null;
@@ -1250,7 +1272,7 @@ function enableSwipe(el, onPick, onClick) {
     moved = false;
     el.style.transition = 'transform .2s ease';
     el.style.transform = '';
-    setHint(0);
+    setHint(0, '');
   });
   el.addEventListener('click', (e) => {
     if (moved) { moved = false; return; }
@@ -1275,6 +1297,191 @@ async function pickPackage(p) {
     await loadAll();
   } catch (e) {
     toast('操作失败：' + e.message);
+    const el = document.querySelector('.card[data-id="' + p.id + '"]');
+    if (el) {
+      el.style.transition = 'transform .2s ease';
+      el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 220);
+    }
+  }
+}
+
+/**
+ * 下拉刷新。
+ *
+ * 取代顶栏的刷新按钮：手机上从顶部下拉是更自然的刷新手势。
+ *
+ * 用 touch 事件而不是 pointer：
+ *   pointermove 在 passive 监听里无法 preventDefault，
+ *   浏览器会把手势当成页面滚动，导致下拉手势根本收不到连续位移。
+ *   touchmove 用 passive:false 才能拦住滚动、接管这个手势。
+ *
+ * 触发条件：
+ *   页面滚动到最顶（scrollY <= 0）
+ *   往下拉超过 70px 后松手
+ */
+function enablePullToRefresh() {
+  const THRESHOLD = 70;   // 松手触发的距离
+  const MAX_PULL = 110;   // 最多能拉多远
+
+  let startY = null;
+  let pulling = false;
+  let dist = 0;
+  let busy = false;
+
+  const ind = document.createElement('div');
+  ind.className = 'pull-indicator';
+  ind.innerHTML = '<span class="pull-spin">⟳</span><span class="pull-text">下拉刷新</span>';
+  document.body.appendChild(ind);
+  const label = ind.querySelector('.pull-text');
+
+  const setDist = (d) => {
+    dist = d;
+    ind.style.transform = 'translate(-50%, ' + (d - 40) + 'px)';
+    ind.style.opacity = String(Math.min(1, d / THRESHOLD));
+    ind.classList.toggle('ready', d >= THRESHOLD);
+    label.textContent = d >= THRESHOLD ? '松手刷新' : '下拉刷新';
+  };
+
+  const reset = () => {
+    startY = null;
+    pulling = false;
+    dist = 0;
+    ind.classList.remove('ready', 'loading');
+    ind.style.transform = 'translate(-50%, -40px)';
+    ind.style.opacity = '0';
+  };
+
+  const onStart = (e) => {
+    if (busy) return;
+    /* 只看单指手势 */
+    if (e.touches.length !== 1) return;
+    /* 必须在页面最顶端 */
+    if (window.scrollY > 0 || document.documentElement.scrollTop > 0) return;
+    /* 弹窗里开始的手势不接管 */
+    if (e.target.closest && e.target.closest('.sheet-panel, .overlay, #backdrop')) return;
+    startY = e.touches[0].clientY;
+    pulling = false;
+    dist = 0;
+  };
+
+  const onMove = (e) => {
+    if (startY === null || busy) return;
+    if (e.touches.length !== 1) return;
+
+    const dy = e.touches[0].clientY - startY;
+
+    /* 还没往下拉够，先不动 */
+    if (!pulling) {
+      if (dy <= 8) return;
+      /* 拉的时候如果页面已经往下滚过，放弃 */
+      if (window.scrollY > 0) { startY = null; return; }
+      pulling = true;
+    }
+
+    /* 往下拉够 → 接管手势，阻止页面滚动 */
+    if (dy > 0) {
+      if (e.cancelable) e.preventDefault();
+
+      /* 阻尼：越拉越沉 */
+      const damped = Math.min(MAX_PULL, dy * 0.55);
+      setDist(damped);
+    } else if (pulling) {
+      /* 又推回去了 */
+      setDist(0);
+    }
+  };
+
+  const onEnd = async () => {
+    if (startY === null) { reset(); return; }
+    const shouldRefresh = pulling && dist >= THRESHOLD;
+    startY = null;
+    pulling = false;
+
+    if (!shouldRefresh) { reset(); return; }
+
+    busy = true;
+    ind.classList.add('loading');
+    ind.style.transform = 'translate(-50%, 20px)';
+    ind.style.opacity = '1';
+    label.textContent = '同步中…';
+
+    const pendingBefore = queueLength();
+    try {
+      const ok = await syncNow({ quiet: false });
+      if (ok) {
+        toast(pendingBefore > 0 ? '已同步最新数据' : '已是最新');
+      } else if (pendingBefore > 0) {
+        toast('📴 无法连接，' + pendingBefore + ' 项已保存在本地');
+      } else {
+        toast('📴 无法连接服务器，当前为离线数据');
+      }
+    } catch (e) {
+      toast('同步失败：' + e.message);
+    } finally {
+      busy = false;
+      reset();
+    }
+  };
+
+  /*
+   * 绑到 document 而不是 window：
+   * WebView 里 window 的 touch 事件有时收不全，
+   * document 上更稳。touchmove 必须 passive:false 才能 preventDefault。
+   */
+  document.addEventListener('touchstart', onStart, { passive: true });
+  document.addEventListener('touchmove', onMove, { passive: false });
+  document.addEventListener('touchend', onEnd, { passive: true });
+  document.addEventListener('touchcancel', () => { if (!busy) reset(); }, { passive: true });
+}
+
+/**
+ * 删除一条记录。
+ *
+ * 两处调用：
+ *   卡片右滑到底（fromDetail 为 false，先确认再删）
+ *   详情弹窗里的删除按钮（已经确认过，直接删）
+ *
+ * 离线优先：断网时只改本地缓存并入队，联网后自动重放。
+ */
+async function deletePackage(p, { fromDetail = false } = {}) {
+  if (!p || !p.id) return;
+
+  if (!fromDetail) {
+    const ok = await uiConfirm(
+      '删除取件码「' + p.code + '」这条记录？\n此操作不可恢复。',
+      '删除记录'
+    );
+    if (!ok) {
+      /* 用户取消：把卡片弹回原位 */
+      const el = document.querySelector('.card[data-id="' + p.id + '"]');
+      if (el) {
+        el.style.transition = 'transform .2s ease';
+        el.style.transform = '';
+        setTimeout(() => { el.style.transition = ''; }, 220);
+      }
+      return;
+    }
+  }
+
+  try {
+    const r = await mutate('/packages/' + p.id, 'DELETE', undefined, 'delete');
+    /*
+     * 离线时服务端没删，本地要同步删掉，
+     * 否则卡片滑走了记录还在，刷新又回来。
+     */
+    if (r.queued) removeItemLocally(p.id);
+
+    if (fromDetail) closeSheets();
+    toast('已删除' + (r.queued ? '（离线，联网后同步）' : ''));
+
+    if (r.queued) {
+      renderAll();
+    } else {
+      await loadAll();
+    }
+  } catch (e) {
+    toast('删除失败：' + e.message);
     const el = document.querySelector('.card[data-id="' + p.id + '"]');
     if (el) {
       el.style.transition = 'transform .2s ease';
@@ -1401,14 +1608,6 @@ function openDetail(id) {
   } else {
     note.hidden = true;
   }
-  const photo = $('#dPhoto');
-  if (p.photo) {
-    photo.hidden = false;
-    photo.src = p.photo;
-  } else {
-    photo.hidden = true;
-    photo.removeAttribute('src');
-  }
   const raw = $('#dRaw');
   if (p.raw) {
     raw.hidden = false;
@@ -1479,72 +1678,11 @@ async function saveEditInfo() {
 }
 
 /* ---------- 备注编辑 ---------- */
-let editPhotoData = '';
-
 function openEditNote() {
   const p = state.selected;
   if (!p) return;
   $('#editNote').value = p.note || '';
-  editPhotoData = p.photo || '';
-  renderEditPhotoPreview();
   openSheet('sheetEditNote');
-}
-
-function renderEditPhotoPreview() {
-  const img = $('#editPhotoPreview');
-  const rm = $('#btnEditPhotoRemove');
-  if (editPhotoData) {
-    img.src = editPhotoData;
-    img.hidden = false;
-    rm.hidden = false;
-  } else {
-    img.hidden = true;
-    img.removeAttribute('src');
-    rm.hidden = true;
-  }
-}
-
-/** 图片压缩：最长边 600px、JPEG、质量逐级降低直到 ≤150KB */
-function compressImage(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('读取图片失败'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('图片解析失败'));
-      img.onload = () => {
-        const maxSide = 600;
-        let { width, height } = img;
-        if (width > maxSide || height > maxSide) {
-          const scale = maxSide / Math.max(width, height);
-          width = Math.round(width * scale);
-          height = Math.round(height * scale);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
-        let quality = 0.7;
-        let data = canvas.toDataURL('image/jpeg', quality);
-        while (data.length > 155 * 1024 && quality > 0.3) {
-          quality -= 0.15;
-          data = canvas.toDataURL('image/jpeg', quality);
-        }
-        if (data.length > 200 * 1024) {
-          // 极限压缩仍超限则拒绝
-          const c2 = document.createElement('canvas');
-          c2.width = Math.round(width * 0.6);
-          c2.height = Math.round(height * 0.6);
-          c2.getContext('2d').drawImage(img, 0, 0, c2.width, c2.height);
-          data = c2.toDataURL('image/jpeg', 0.6);
-        }
-        resolve(data);
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 async function saveEditNote() {
@@ -1552,9 +1690,9 @@ async function saveEditNote() {
   if (!p) return;
   const note = $('#editNote').value.trim();
   try {
-    const r = await mutate('/packages/' + p.id, 'PATCH', { note, photo: editPhotoData }, 'patch');
+    const r = await mutate('/packages/' + p.id, 'PATCH', { note }, 'patch');
     if (r.queued) {
-      patchItemLocally(p.id, { note, photo: editPhotoData });
+      patchItemLocally(p.id, { note });
       toast('备注已保存（离线，联网后同步）');
     } else {
       toast('备注已保存');
@@ -1630,6 +1768,18 @@ async function saveManual() {
     expiresDays: Number($('#fExpiry').value) || undefined,
   };
   if (!body.code) { toast('请填写取件码'); return; }
+
+  /* 本地查重：离线时服务端不可达，自己判断一次 */
+  const dup = findLocalDuplicate(body);
+  if (dup) {
+    const go = await uiConfirm(
+      '这条记录已存在：\n' + dup.code + (dup.store ? ' @ ' + dup.store : '') +
+      '\n\n仍要再添加一条吗？',
+      '可能重复'
+    );
+    if (!go) return;
+  }
+
   try {
     // 先生成临时 id：联网成功时用不到，离线入队后靠它建立后续映射
     const localId = 'local_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -1695,23 +1845,25 @@ async function parseBatch() {
   if (!text.trim()) { toast('请先粘贴短信内容'); return; }
 
   /*
-   * 离线也能解析：parser.js 已打包进前端，纯正则无网络依赖。
-   * 联网时仍优先用服务端，以便命中最新的自定义规则库。
+   * 解析一律在本地做，不请求服务端。
+   *
+   * 这是 App 的核心能力，必须自己做主：
+   *   1. 解析器（parser.js）本来就打包进了前端，纯正则、无网络依赖
+   *   2. 服务端只负责同步数据，不该参与解析
+   *   3. 走服务端会导致「装了新包却看不到新逻辑」——
+   *      服务端进程没重启就还是旧代码，用户完全无法理解为什么没变化
+   *   4. 走本地没有网络往返，粘贴完立刻出结果
+   *
+   * 自定义规则从本地 localStorage 读，离线在线都一样。
    */
   let results;
-  if (isOffline()) {
+  try {
     results = parseLocally(text);
-  } else {
-    try {
-      const data = await api('/parse', { method: 'POST', body: { text } });
-      results = data.results || [];
-    } catch (err) {
-      if (err.unauthorized) throw err;
-      // 服务端不可达：退回本地解析，不至于完全用不了
-      setOffline(true);
-      results = parseLocally(text);
-    }
+  } catch (err) {
+    toast('解析失败：' + err.message);
+    return;
   }
+
   state.batchResults = results;
   renderBatchPreview();
   const okCount = state.batchResults.filter((r) => r.ok).length;
@@ -1803,7 +1955,18 @@ async function confirmBatch() {
 }
 
 /* ---------- AI 教学（自定义识别规则） ---------- */
+
+/**
+ * 当前正在修正的那条识别结果。
+ *
+ * 弹窗里只能编辑取件码和门店，但单号、快递公司、到达时间
+ * 也不能丢 —— 「记住并添加」要把它们一并存进列表，
+ * 否则用户看到的记录没有单号。
+ */
+let teachPreset = null;
+
 function openTeach(line, preset) {
+  teachPreset = preset || null;
   $('#teachSample').value = line || '';
   $('#teachCode').value = (preset && preset.code) || '';
   $('#teachStore').value = (preset && preset.store) || '';
@@ -1814,14 +1977,23 @@ function openTeach(line, preset) {
 /**
  * 保存一条教学规则。
  *
+ * @param {boolean} alsoAdd true 时同时把这条记录加进待取列表
+ *
  * 完全本地：规则存在 localStorage，离线也能教、也能立即用于解析。
  * 联网时再顺带把规则推给服务端，让其他设备同步到。
  */
-async function teachSave() {
+async function teachSave(alsoAdd) {
   const sample = $('#teachSample').value.trim();
   const code = $('#teachCode').value.trim();
   const store = $('#teachStore').value.trim();
   if (!sample || !code) { $('#teachResult').textContent = '请填写取件码'; return; }
+
+  /* 调试日志 */
+  try {
+    console.log('[teach] sample=' + JSON.stringify(sample));
+    console.log('[teach] code=' + JSON.stringify(code));
+    console.log('[teach] store=' + JSON.stringify(store));
+  } catch (e) {}
 
   const P = window.MSQParser;
   if (!P) { $('#teachResult').textContent = '❌ 解析器未加载'; return; }
@@ -1831,9 +2003,11 @@ async function teachSave() {
     $('#teachResult').textContent = '❌ 取件码需出现在原文中';
     return;
   }
+  try { console.log('[teach] rule=' + JSON.stringify(rule)); } catch (e) {}
 
   // 本地立即生效
   const saved = addRuleLocally(rule);
+  try { console.log('[teach] saved rules=' + JSON.stringify(readRules().slice(0, 2))); } catch (e) {}
   $('#teachResult').textContent =
     '✅ 已记住：' + (saved.codeBefore || '开头') + '『取件码』' + (saved.codeAfter || '结尾');
   toast('已记住这类短信格式 🎓');
@@ -1849,13 +2023,141 @@ async function teachSave() {
     try {
       state.batchResults = parseLocally(batchText.value);
       renderBatchPreview();
+      /*
+       * 重解析后同步更新 teachPreset。
+       * 刚学的规则可能补出了门店，用户点「记住并添加」时
+       * 要存进去的是新值而不是弹窗打开时的旧值。
+       */
+      teachPreset = {
+        ...(teachPreset || {}),
+        code,
+        store,
+        line: sample,
+      };
     } catch (e) { /* 重解析失败不影响规则保存 */ }
   }
 
-  // 联网时同步给服务端（失败不影响本地）
+  // 联网时同步规则给服务端（失败不影响本地）
   if (!isOffline()) {
     api('/rules', { method: 'POST', body: { sample, code, store } })
       .catch(() => { /* 服务端不可达则仅保留本地 */ });
+  }
+
+  /*
+   * 「记住并添加」：把这条记录一并存进待取列表。
+   *
+   * 为什么需要这个按钮：
+   *   原先只有「记住并验证」，用户填完点保存，
+   *   规则记住了但记录没进列表，弹窗一关就回主页，等于白填。
+   */
+  if (alsoAdd) {
+    await addFromTeach(code, store);
+  }
+}
+
+/**
+ * 本地查重：取件码、门店、单号三者全同才算重复。
+ *
+ * 与服务端 lib/store.js 的 findDuplicate 规则保持一致：
+ *   任一字段为空视为无法比对，不算重复（空值相等没有信息量）
+ *   只看待取状态的记录，7 天内的
+ *
+ * 离线时服务端不可达，只能靠这个函数提醒用户。
+ */
+function findLocalDuplicate(candidate) {
+  const cached = readCache();
+  const items = (cached && cached.items) ? cached.items : state.items;
+  const DAY = 86400000;
+  const now = Date.now();
+
+  for (const p of (items || [])) {
+    if (p.status !== 'pending') continue;
+
+    const sameCode = candidate.code && p.code && p.code === candidate.code;
+    const sameStore = candidate.store && p.store && p.store === candidate.store;
+    const sameTracking = candidate.tracking && p.tracking && p.tracking === candidate.tracking;
+
+    if (sameCode && sameStore && sameTracking) {
+      const age = now - new Date(p.createdAt || p.arrivedAt || 0).getTime();
+      if (age < 7 * DAY) return p;
+    }
+  }
+  return null;
+}
+
+/**
+ * 教学弹窗里「记住并添加」的实际动作。
+ *
+ * 复用 saveManual 的离线优先逻辑：
+ *   在线 → 直接 POST，成功后重拉
+ *   离线 → 入队 + 本地插入临时记录
+ */
+async function addFromTeach(code, store) {
+  /*
+   * 带上识别出的全部字段，不只是取件码和门店。
+   * 单号、快递公司、到达时间都是识别结果的一部分，
+   * 丢掉的话用户看到的记录会缺信息。
+   */
+  const p = teachPreset || {};
+  const body = {
+    store: String(store || '').trim(),
+    code: String(code).trim(),
+    carrier: String(p.carrier || '').trim(),
+    tracking: String(p.tracking || '').trim(),
+    platform: String(p.platform || '').trim(),
+    arrivedAt: p.arrivedAt || undefined,
+    raw: String(p.line || '').trim(),
+  };
+  if (!body.code) return;
+
+  /*
+   * 本地查重：离线时服务端不可达，只能自己判断。
+   * 取件码、门店、单号三者全同才算重复（与 lib/store.js 的规则一致）。
+   */
+  const dup = findLocalDuplicate(body);
+  if (dup) {
+    const tip = await uiConfirm(
+      '这条记录已存在：\n' + dup.code + (dup.store ? ' @ ' + dup.store : '') +
+      '\n\n仍要再添加一条吗？',
+      '可能重复'
+    );
+    if (!tip) return;
+  }
+
+  try {
+    const localId = 'local_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const r = await mutate('/packages', 'POST', body, 'add', localId);
+
+    if (r.queued) {
+      const now = new Date().toISOString();
+      const days = state.settings.defaultExpiryDays || 3;
+      addItemLocally({
+        id: localId,
+        store: body.store, code: body.code,
+        carrier: body.carrier, tracking: body.tracking,
+        platform: body.platform, note: '',
+        photo: '', status: 'pending', createdAt: now,
+        arrivedAt: body.arrivedAt || now,
+        expiresAt: new Date(Date.now() + days * 86400000).toISOString(),
+        source: 'manual-offline', raw: body.raw || '', pendingId: true,
+      });
+      toast('✅ 已添加（离线）：' + body.code);
+    } else {
+      toast('✅ 已添加：' + body.code);
+      await loadAll();
+    }
+
+    renderAll();
+    closeSheets();
+
+    /* 清空识别页，避免残留旧文本 */
+    const batchText = $('#batchText');
+    if (batchText) batchText.value = '';
+    const preview = $('#batchPreview');
+    if (preview) preview.innerHTML = '';
+    state.batchResults = [];
+  } catch (e) {
+    toast(e.message === 'duplicate' ? '⚠️ 该记录已存在' : '⚠️ ' + e.message);
   }
 }
 
@@ -2103,59 +2405,58 @@ function bindEvents() {
   });
 
   // 顶栏
-  // 同步按钮：统一走 syncNow，与轮询、启动流程保持一致
   /*
-   * Tailscale 快捷入口。
-   * 只在离线时可见（由 renderTailscaleBtn 控制）。
-   * 点击后由原生层唤起 Tailscale，用户点一下连接后
-   * 回到 App 点同步即可。
+   * 「连接服务器」：离线时追加在状态文字右侧。
+   * 点击唤起 Tailscale，用户点一下连接后回到 App 点同步即可。
+   * 做不到真正后台建立 VPN（Android 的 VpnService 由系统把守）。
    */
-  $('#btnTailscale').addEventListener('click', () => {
-    const native = window.__MASHANGQU_NATIVE__;
-    if (native && typeof native.openTailscale === 'function') {
-      native.openTailscale();
-    } else {
-      toast('请在系统中打开 Tailscale 并连接');
-    }
-  });
+  /*
+   * 「连接服务器」：向服务端发请求尝试连接。
+   *   连上了 → 状态自动变在线
+   *   连不上 → 提示原因（VPN 没连 / 地址问题）
+   */
+  $('#connLink').addEventListener('click', async (e) => {
+    e.stopPropagation();   // 不冒泡到 connState，避免同时触发打开 Tailscale
+    const link = $('#connLink');
+    if (link.dataset.busy === '1') return;
+    link.dataset.busy = '1';
+    const old = link.textContent;
+    link.textContent = '连接中…';
 
-  $('#btnRefresh').addEventListener('click', async () => {
-    const btn = $('#btnRefresh');
-    if (btn.disabled) return;
-    btn.disabled = true;
-    btn.classList.add('spinning');
-    const pendingBefore = queueLength();
     try {
-      const ok = await syncNow({ quiet: false });
-      if (ok) {
-        if (pendingBefore > 0) {
-          toast('已同步最新数据');
-        } else {
-          toast('已是最新');
-        }
-      } else if (pendingBefore > 0) {
-        toast('📴 无法连接，' + pendingBefore + ' 项已保存在本地');
-      } else {
-        toast('📴 无法连接服务器，当前为离线数据');
-      }
-    } catch (e) {
-      toast('同步失败：' + e.message);
+      const ok = await syncNow({ quiet: true });
+      if (ok) { toast('已连接服务器'); return; }
+      toast('连不上服务器');
+    } catch (err) {
+      if (err.unauthorized) { showLogin('口令已失效，请重新输入'); return; }
+      toast('连不上服务器');
     } finally {
-      btn.disabled = false;
-      btn.classList.remove('spinning');
+      link.dataset.busy = '0';
+      link.textContent = old;
     }
   });
-  $('#btnSettings').addEventListener('click', () => openSettings().catch((e) => toast(e.message)));
 
-  // 配置服务地址：调用原生设置对话框（App 外壳内才存在该桥接）
-  $('#btnCfgServer').addEventListener('click', () => {
-    const bridge = window.__MASHANGQU_NATIVE__;
-    if (bridge && typeof bridge.openSettings === 'function') {
-      bridge.openSettings();
+  /*
+   * 「离线」状态胶囊：点击打开 Tailscale。
+   * 离线时 VPN 大概率没连，第一动作就是去连它。
+   */
+  $('#connState').addEventListener('click', () => {
+    if (!isOffline()) return;   // 在线时点击无动作
+    const native = window.__MASHANGQU_NATIVE__;
+    const bridge = (native && typeof native.openTailscale === 'function')
+      ? native
+      : (typeof window.MashangquNative !== 'undefined' ? window.MashangquNative : null);
+    if (bridge && typeof bridge.openTailscale === 'function') {
+      bridge.openTailscale();
     } else {
-      toast('请在 App 内设置服务地址');
+      toast('请先在系统中打开 Tailscale 并连接');
     }
   });
+
+  // 下拉刷新：从列表顶部往下拉触发同步（取代顶栏的刷新按钮）
+  enablePullToRefresh();
+
+  $('#btnSettings').addEventListener('click', () => openSettings().catch((e) => toast(e.message)));
 
   // 设置页内的「修改地址」，同样打开原生对话框
   $('#btnEditServer').addEventListener('click', () => {
@@ -2277,20 +2578,6 @@ function bindEvents() {
   $('#dCopyCode').addEventListener('click', () => state.selected && copyWithToast(state.selected.code, '取件码'));
   $('#dEdit').addEventListener('click', openEditNote);
   $('#btnEditNoteSave').addEventListener('click', () => saveEditNote().catch((e) => toast(e.message)));
-  $('#btnEditPhoto').addEventListener('click', () => $('#editPhotoFile').click());
-  $('#btnEditPhotoRemove').addEventListener('click', () => { editPhotoData = ''; renderEditPhotoPreview(); });
-  $('#editPhotoFile').addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      toast('压缩中…');
-      editPhotoData = await compressImage(file);
-      renderEditPhotoPreview();
-    } catch (err) {
-      toast('图片处理失败：' + err.message);
-    }
-  });
   $('#dToggle').addEventListener('click', async () => {
     const p = state.selected;
     if (!p) return;
@@ -2316,17 +2603,7 @@ function bindEvents() {
     const p = state.selected;
     if (!p) return;
     if (!(await uiConfirm('删除取件码「' + p.code + '」这条记录？\n此操作不可恢复。', '删除记录'))) return;
-    try {
-      const r = await mutate('/packages/' + p.id, 'DELETE', undefined, 'delete');
-      if (r.queued) {
-        removeItemLocally(p.id);
-      }
-      closeSheets();
-      toast('已删除' + (r.queued ? '（离线，联网后同步）' : ''));
-      if (!r.queued) await loadAll();
-    } catch (e) {
-      toast('删除失败：' + e.message);
-    }
+    await deletePackage(p, { fromDetail: true });
   });
 
   // 面板关闭
@@ -2374,17 +2651,27 @@ function bindEvents() {
     const r = state.batchResults[i];
     if (!r) return;
     /*
-     * 成功行进入「修正」模式：预填已认出的取件码与门店，
-     * 用户补上门店后点保存，同时也生成一条教学规则，
-     * 下次遇到同样文本就能直接认出。
+     * 成功行进入「修正」模式：预填整条识别结果。
+     * 只预填取件码和门店的话，用户点「记住并添加」时
+     * 单号和快递公司会丢 —— 那两个字段弹窗里没有输入框，
+     * 只能靠这里带过去。
      */
     if (r.ok) {
-      openTeach(r.line || '', { code: r.code, store: r.store });
+      openTeach(r.line || '', {
+        code: r.code,
+        store: r.store,
+        carrier: r.carrier,
+        tracking: r.tracking,
+        platform: r.platform,
+        arrivedAt: r.arrivedAt,
+        line: r.line,
+      });
     } else {
       openTeach(r.line || '');
     }
   });
-  $('#btnTeachSave').addEventListener('click', () => teachSave().catch((e) => toast('保存失败：' + e.message)));
+  $('#btnTeachSave').addEventListener('click', () => teachSave(false).catch((e) => toast('保存失败：' + e.message)));
+  $('#btnTeachAdd').addEventListener('click', () => teachSave(true).catch((e) => toast('添加失败：' + e.message)));
   $('#rulesList').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-delrule]');
     if (!btn) return;

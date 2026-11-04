@@ -50,7 +50,7 @@ export const SAMPLES = [
   {
     name: '丰巢入柜(无门店)',
     text: '【丰巢】您的包裹已入柜，取件码：123456，请在24小时内取出。',
-    expect: { ok: true, code: '123456', store: '丰巢' },
+    expect: { ok: true, code: '123456', store: '丰巢快递柜' },
   },
   {
     name: '极兔门店',

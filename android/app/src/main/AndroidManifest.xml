@@ -21,6 +21,16 @@
         <package android:name="com.cainiao.wireless" />
         <package android:name="com.xunmeng.pinduoduo" />
 
+        <!--
+          Tailscale：用于「连接服务器」按钮唤起它建立 VPN。
+          Android 11+ 有包可见性限制，不在这里声明的话
+          getLaunchIntentForPackage 会返回 null，表现为「未安装」。
+          三个包名覆盖 Play 商店版、企业版和侧载版。
+        -->
+        <package android:name="com.tailscale.ipn" />
+        <package android:name="com.tailscale.ipn.mdm" />
+        <package android:name="com.tailscale.ipn.play" />
+
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="guoguo" />

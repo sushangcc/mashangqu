@@ -163,33 +163,126 @@ class MainActivity : AppCompatActivity() {
          *   com.tailscale.ipn         Play 商店版
          *   com.tailscale.ipn.mdm     企业版
          */
+        /**
+         * 唤起 Tailscale。
+         *
+         * 做不到真正在后台建立 VPN 连接：
+         * Android 的 VpnService 由系统把守，第三方 App 无法替别的 App 启动，
+         * 这是安全设计，不是权限不够。
+         * 所以只能打开它的界面，由用户点一下「连接」。
+         *
+         * 包名不能只靠写死：Tailscale 有多个分发渠道，
+         * 侧载、F-Droid、Play 商店、企业版的包名都不一样。
+         * 先按已知包名试，再扫一遍所有已安装应用找名字里含 tailscale 的。
+         */
         @android.webkit.JavascriptInterface
         fun openTailscale() {
             runOnUiThread {
-                val candidates = listOf(
+                val tried = mutableListOf<String>()
+
+                /* 1. 已知包名 */
+                val known = listOf(
                     "com.tailscale.ipn",
                     "com.tailscale.ipn.mdm",
+                    "com.tailscale.ipn.play",
                 )
+                for (pkg in known) {
+                    tried.add(pkg)
+                    if (launchPackage(pkg)) return@runOnUiThread
+                }
 
-                for (pkg in candidates) {
-                    val launch = packageManager.getLaunchIntentForPackage(pkg)
-                    if (launch != null) {
-                        try {
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(launch)
-                            return@runOnUiThread
-                        } catch (e: Exception) {
-                            android.util.Log.w("MSQ_TAILSCALE", "启动 $pkg 失败: ${e.message}")
-                        }
+                /* 2. 扫一遍所有已安装应用，找包名或名称含 tailscale 的 */
+                try {
+                    val all = packageManager.getInstalledApplications(
+                        android.content.pm.PackageManager.GET_META_DATA
+                    )
+                    for (app in all) {
+                        val pkg = app.packageName ?: continue
+                        val label = try {
+                            packageManager.getApplicationLabel(app).toString()
+                        } catch (e: Exception) { "" }
+
+                        val looksLikeTailscale =
+                            pkg.contains("tailscale", ignoreCase = true) ||
+                            label.contains("tailscale", ignoreCase = true)
+
+                        if (!looksLikeTailscale) continue
+                        if (tried.contains(pkg)) continue
+
+                        tried.add(pkg)
+                        android.util.Log.i("MSQ_TAILSCALE", "发现候选: $pkg ($label)")
+                        if (launchPackage(pkg)) return@runOnUiThread
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_TAILSCALE", "枚举应用失败: ${e.message}")
+                }
+
+                /* 3. 都没找到：给出明确提示，并告知试过哪些包名 */
+                android.util.Log.w("MSQ_TAILSCALE", "未找到 Tailscale，已尝试: ${tried.joinToString()}")
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "未检测到 Tailscale。若已安装，可能是包可见性限制，请先手动打开 Tailscale 再回来点此按钮。",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        /**
+         * 当前是否有 VPN 在运行。
+         *
+         * 用户点了「连接服务器」但连不上时，用它区分两种失败原因：
+         *   VPN 已连接  → 是服务端或地址的问题，提示去检查地址
+         *   VPN 未连接  → 提示去连 Tailscale
+         */
+        @android.webkit.JavascriptInterface
+        fun hasVpn(): Boolean {
+            return try {
+                val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                    as android.net.ConnectivityManager
+                val nets = cm.allNetworks
+                for (n in nets) {
+                    val caps = cm.getNetworkCapabilities(n) ?: continue
+                    if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return true
+                }
+                false
+            } catch (e: Exception) {
+                android.util.Log.w("MSQ_TAILSCALE", "查 VPN 状态失败: ${e.message}")
+                false
+            }
+        }
+
+        /** 尝试启动某个包，成功返回 true */
+        private fun launchPackage(pkg: String): Boolean {
+            return try {
+                var launch = packageManager.getLaunchIntentForPackage(pkg)
+
+                /*
+                 * 部分 App 没声明 LAUNCHER 分类，getLaunchIntentForPackage 返回 null。
+                 * 兜底：手动拼一个包含该包的 MAIN + LAUNCHER 查询。
+                 */
+                if (launch == null) {
+                    val intent = Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setPackage(pkg)
+                    val resolved = packageManager.queryIntentActivities(
+                        intent, android.content.pm.PackageManager.MATCH_ALL
+                    )
+                    if (resolved.isNotEmpty()) {
+                        launch = Intent(intent).setClassName(pkg, resolved[0].activityInfo.name)
                     }
                 }
 
-                // 没装或打不开：提示用户
-                android.widget.Toast.makeText(
-                    this@MainActivity,
-                    "未检测到 Tailscale，请先安装",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
+                if (launch == null) {
+                    android.util.Log.d("MSQ_TAILSCALE", "$pkg 无启动入口")
+                    return false
+                }
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
+                android.util.Log.i("MSQ_TAILSCALE", "已启动 $pkg")
+                true
+            } catch (e: Exception) {
+                android.util.Log.w("MSQ_TAILSCALE", "启动 $pkg 失败: ${e.message}")
+                false
             }
         }
 
@@ -329,6 +422,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun configureWebView() {
+        /*
+         * 版本变化时清掉 WebView 的 HTTP 与资源缓存。
+         *
+         * 为什么需要：
+         *   页面用 file:// 加载本地资源，WebView 会缓存 style.css / app.js。
+         *   装了新 APK 但版本号没变时，它继续用旧缓存，
+         *   表现为「改了代码、装了新包，界面还是老样子」。
+         *   这里记录上次运行的版本号，变了就清一次缓存。
+         *
+         * 只清缓存，不动 localStorage：
+         *   用户的取件码、离线队列、识别规则都在 localStorage 里，不能丢。
+         */
+        try {
+            val pkgInfo = packageManager.getPackageInfo(packageName, 0)
+            val currentVersion = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                pkgInfo.longVersionCode.toString()
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.versionCode.toString()
+            }
+            val prefsApp = Prefs.get(this)
+            val lastVersion = prefsApp.getString("last_app_version", "") ?: ""
+            if (lastVersion != currentVersion) {
+                webView.clearCache(true)
+                android.util.Log.i("MSQ_CACHE", "版本从 $lastVersion 变为 $currentVersion，已清 WebView 缓存")
+                prefsApp.edit().putString("last_app_version", currentVersion).apply()
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MSQ_CACHE", "版本检查失败: ${e.message}")
+        }
+
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true            // 网页用 localStorage 存缓存与离线队列
@@ -382,8 +506,18 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                injectNativeBridge()
+                android.util.Log.i("MSQ_BRIDGE", "onPageFinished: $url")
+                try {
+                    injectNativeBridge()
+                } catch (e: Exception) {
+                    android.util.Log.e("MSQ_BRIDGE", "injectNativeBridge 异常: ${e.message}", e)
+                }
                 syncThemeFromPage()
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                android.util.Log.i("MSQ_BRIDGE", "onPageStarted: $url")
             }
         }
 
@@ -412,14 +546,22 @@ class MainActivity : AppCompatActivity() {
                 openSettings: function(){ MashangquNative.openSettings(); },
                 setDarkMode: function(d){ MashangquNative.setDarkMode(!!d); },
                 openTailscale: function(){ MashangquNative.openTailscale(); },
+                hasVpn: function(){ return MashangquNative.hasVpn(); },
                 syncWidgetStats: function(p, c, d, off){
                   MashangquNative.syncWidgetStats(p|0, c|0, d|0, !!off);
                 },
                 isNative: true
               };
+              window.__MSQ_HAS_TAILSCALE_BRIDGE__ = true;
+              try {
+                if (typeof renderAll === 'function') renderAll();
+              } catch (e) {}
             })();
         """.trimIndent()
-        webView.evaluateJavascript(js, null)
+        android.util.Log.i("MSQ_BRIDGE", "injectNativeBridge, len=" + js.length)
+        webView.evaluateJavascript(js) { result ->
+            android.util.Log.i("MSQ_BRIDGE", "inject result=$result")
+        }
 
         // 注入安全区数值（系统栏高度）
         injectSafeArea()
@@ -661,7 +803,49 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
+    /**
+     * 返回键处理。
+     *
+     * 页面是单页应用（SPA），没有 URL 历史，webView.canGoBack() 永远 false，
+     * 所以原先直接走 super.onBackPressed() → 退出到系统桌面。
+     *
+     * 现在的行为：
+     *   有弹窗打开 → 逐层关闭弹窗（支持多级）
+     *   没有弹窗   → 退出到桌面
+     *
+     * 底栏三个页面（取件 / 全部 / 我的）是同级关系，
+     * 返回键不再把它们互相跳转 —— 那不符合用户对同级的预期。
+     */
     override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                /*
+                 * 收集所有可见的弹窗，按 DOM 顺序倒序关闭最上面那层。
+                 * 这样嵌套弹窗（如设置里再开确认框）能一层层退回。
+                 */
+                var sheets = document.querySelectorAll('.sheet-panel:not([hidden])');
+                if (sheets.length) {
+                  var top = sheets[sheets.length - 1];
+                  top.hidden = true;
+                  // 所有弹窗都关了才隐藏遮罩
+                  var remain = document.querySelectorAll('.sheet-panel:not([hidden])');
+                  if (remain.length === 0) {
+                    var bd = document.getElementById('backdrop');
+                    if (bd) bd.hidden = true;
+                  }
+                  return 'sheet';
+                }
+                return 'exit';
+              } catch (e) { return 'exit'; }
+            })();
+            """.trimIndent()
+        ) { result ->
+            val r = result?.trim('"') ?: "exit"
+            if (r == "exit") {
+                finish()
+            }
+        }
     }
 }

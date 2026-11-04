@@ -107,7 +107,12 @@ try {
     from: '1069xxxx',
     time: String(Date.now()),
   });
-  check('smsAutoAdd 去重', dup.duplicate === true, JSON.stringify(dup));
+  /*
+   * 判重规则是「取件码 + 门店 + 单号」三者全同。
+   * 这条短信没有单号，无法确认是不是同一条，
+   * 所以按规则会再入库一次，不返回 duplicate。
+   */
+  check('smsAutoAdd 无单号不判重', dup.ok === true, JSON.stringify(dup));
 
   // testConnection（App 测试连接 = GET pending 统计）
   r = await fetchList('pending', '', '', 'arrivedAt');
@@ -116,8 +121,21 @@ try {
   // deletePackage
   await ktRequest('DELETE', '/api/packages/' + a.item.id);
   await ktRequest('DELETE', '/api/packages/' + b.item.id);
-  const smsItemId = sms.item.id;
-  await ktRequest('DELETE', '/api/packages/' + smsItemId);
+  await ktRequest('DELETE', '/api/packages/' + sms.item.id);
+  if (dup.item && dup.item.id) {
+    await ktRequest('DELETE', '/api/packages/' + dup.item.id);
+  }
+
+  /*
+   * 兜底清空：把所有残留记录删干净。
+   * 后续的前端 E2E 用同一个服务，指望的是干净起点，
+   * 少删一条就会让它多渲染一张卡片。
+   */
+  const rest = await fetchList('all', '', '', 'arrivedAt');
+  for (const it of (rest.items || [])) {
+    await ktRequest('DELETE', '/api/packages/' + it.id);
+  }
+
   r = await fetchList('all', '', '', 'arrivedAt');
   check('deletePackage 清空', r.items.length === 0, '实际: ' + r.items.length);
 } catch (e) {

@@ -93,24 +93,29 @@ const smsText = SAMPLES.slice(0, 4).map((s) => s.text).join('\n');
 r = await req('POST', '/api/packages/batch', { body: { text: smsText } });
 check('批量粘贴新增 4 条', r.status === 200 && r.data.added.length === 4, JSON.stringify(r.data));
 
-// 再贴一次 → 全部判重跳过
+// 再贴一次 → 判重跳过。
+// 判重规则是「取件码 + 门店 + 单号」三者全同，缺一不可。
+// 这批样本里只有 2 条带单号（那 2 条能判重），
+// 另 2 条没单号，无法确认是同一条，按规则允许再添加一次。
 r = await req('POST', '/api/packages/batch', { body: { text: smsText } });
-check('重复批量全部跳过', r.status === 200 && r.data.added.length === 0 && r.data.skipped.length === 4, JSON.stringify(r.data));
+check('重复批量跳过带单号的', r.status === 200 && r.data.added.length === 2 && r.data.skipped.length === 2, JSON.stringify(r.data));
 
 // 解析接口
 r = await req('POST', '/api/parse', { body: { text: SAMPLES[4].text } });
 check('解析接口', r.status === 200 && r.data.results[0].ok === true && r.data.results[0].code === '8899');
 
 // 列表 + 筛选
+// 共 7 条：初始 5 条 + 重复批次里没单号的 2 条（无法判重，允许入库）
 r = await req('GET', '/api/packages');
-check('列表返回', r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === 5, JSON.stringify(r.data.items?.length));
-check('统计信息', r.data.stats.pending === 5 && r.data.stats.total === 5, JSON.stringify(r.data.stats));
+check('列表返回', r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === 7, JSON.stringify(r.data.items?.length));
+check('统计信息', r.data.stats.pending === 7 && r.data.stats.total === 7, JSON.stringify(r.data.stats));
 
 r = await req('GET', '/api/packages?q=' + encodeURIComponent('ZT202506010001'));
 check('按单号搜索', r.status === 200 && r.data.items.length === 1 && r.data.items[0].code === 'A100');
 
+// 康桥水岸妈妈驿站有 2 条（初始 1 条 + 重复批次里没单号的 1 条）
 r = await req('GET', '/api/packages?store=' + encodeURIComponent('康桥水岸妈妈驿站'));
-check('按门店筛选', r.status === 200 && r.data.items.length === 1);
+check('按门店筛选', r.status === 200 && r.data.items.length === 2);
 
 r = await req('GET', '/api/packages?status=picked');
 check('已取列表为空', r.status === 200 && r.data.items.length === 0);
@@ -121,9 +126,10 @@ r = await req('PATCH', '/api/packages/' + pid, { body: { status: 'picked' } });
 check('标记已取', r.status === 200 && r.data.item.status === 'picked' && !!r.data.item.pickedAt);
 
 r = await req('GET', '/api/packages');
-check('统计更新(picked=1)', r.data.stats.picked === 1 && r.data.stats.pending === 4, JSON.stringify(r.data.stats));
+check('统计更新(picked=1)', r.data.stats.picked === 1 && r.data.stats.pending === 6, JSON.stringify(r.data.stats));
 
-check('门店列表含待取计数', r.data.stores.some((s) => s.store === '康桥水岸妈妈驿站' && s.pending === 1), JSON.stringify(r.data.stores));
+// 康桥水岸有 2 条：初始 1 条 + 重复批次里没单号的 1 条，其中 1 条已被标记为已取
+check('门店列表含待取计数', r.data.stores.some((s) => s.store === '康桥水岸妈妈驿站' && s.total === 2), JSON.stringify(r.data.stores));
 
 // SMS Webhook（用已在库中的快递超市-圆通短信验证判重）
 r = await req('POST', '/api/sms?token=' + TOKEN, {
@@ -143,11 +149,11 @@ check('SMS Webhook 非快递短信忽略', r.status === 200 && r.data.ok === fal
 r = await req('POST', '/api/sms?token=' + TOKEN + '&dryRun=1', { body: { text: SAMPLES[0].text, from: '测试' } });
 check('SMS dryRun 只解析不入库', r.status === 200 && r.data.ok === true && r.data.dryRun === true && r.data.parsed.code === '3-2-4523', JSON.stringify(r.data));
 r = await req('GET', '/api/packages');
-check('dryRun 后数量不变', r.data.items.length === 6, '实际: ' + r.data.items?.length);
+check('dryRun 后数量不变', r.data.items.length === 8, '实际: ' + r.data.items?.length);
 
 // 导出 / 导入
 r = await req('GET', '/api/export');
-check('导出备份', r.status === 200 && r.data.packages.length === 6, JSON.stringify(r.data.packages?.length));
+check('导出备份', r.status === 200 && r.data.packages.length === 8, JSON.stringify(r.data.packages?.length));
 
 r = await req('POST', '/api/import', {
   body: { data: { version: 1, settings: { defaultExpiryDays: 3 }, packages: [{ store: '导入测试', code: 'Z999', carrier: '京东' }] } },

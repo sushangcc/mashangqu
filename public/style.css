@@ -277,7 +277,26 @@ html::before {
     linear-gradient(180deg, var(--glow-top) 0%, transparent 40%);
 }
 
-#app { max-width: 640px; margin: 0 auto; padding-bottom: calc(148px + var(--safe-bottom)); }
+/*
+ * 横向溢出必须挡住。
+ *
+ * 卡片右滑删除时会 translateX(120%) 移出屏幕右侧，
+ * 若父容器不裁剪，整页宽度被撑大：
+ *   页面出现横向滚动、能缩放
+ *   底栏（position: fixed）被挤出可见区域
+ * 这是「右滑删除后底栏消失、页面跑到下面」的真正原因。
+ */
+#app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding-bottom: calc(148px + var(--safe-bottom));
+  overflow-x: hidden;
+}
+
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
 
 /* ---------- 顶栏 ---------- */
 /*
@@ -374,6 +393,31 @@ html[data-theme="dark"] .app-header::before {
 .header-actions { display: flex; align-items: center; gap: 8px; }
 
 /*
+ * 标题不换行：右侧控件多时（离线 + 连接服务器）会挤占空间，
+ * 原先 19px 的「📦 码上取」会被压成两行。
+ * 让标题保持单行，右侧控件按需收缩。
+ */
+.header-top h1 {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.header-actions {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+/* 连接状态胶囊在窄屏下允许收缩，但不换行 */
+.conn-state {
+  min-width: 0;
+  overflow: hidden;
+}
+.conn-state #connText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
  * 顶栏「待取 N」徽标：按用户要求不再展示（与「待取」标签页内的数字重复）。
  * 不能用 hidden 属性隐藏：test/frontend.test.mjs 断言 statBadge.textContent 含「待取 N」，
  * 且左滑取件后会再次校验计数。所以逻辑保持原样，仅用 CSS 令其永不显示。
@@ -405,28 +449,6 @@ html[data-theme="dark"] .app-header::before {
 }
 .icon-btn:active { transform: scale(.9); background: var(--primary-grad); box-shadow: var(--glass-blob-shadow); }
 
-/*
- * Tailscale 快捷按钮。
- * 与 icon-btn 同尺寸同材质，但用强调色描边，和普通按钮区分开。
- * 只在离线且 VPN 未连接时显示。
- */
-.tailscale-btn {
-  border: 1px solid var(--card-accent);
-  background: var(--glass-btn);
-  color: var(--card-accent);
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: var(--shadow), var(--glass-sheen);
-  transition: transform .3s var(--spring), background .25s ease;
-  flex: none;
-}
-.tailscale-btn:active { transform: scale(.9); background: var(--glass-raised); }
-.tailscale-btn[hidden] { display: none; }
 
 .search-row { display: flex; gap: 8px; margin-top: 10px; }
 
@@ -453,6 +475,17 @@ html[data-theme="dark"] .app-header::before {
   border-color: var(--glass-edge);
   background: var(--glass-raised);
   box-shadow: inset 0 1px 2px rgba(18, 30, 44, .07);
+}
+
+/* 教学弹窗底部两个按钮并排 */
+.teach-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+.teach-actions > button {
+  flex: 1;
+  min-width: 0;
 }
 
 .btn-primary {
@@ -548,6 +581,22 @@ html[data-theme="dark"] .app-header::before {
   background: var(--glass-raised);
   white-space: nowrap;
 }
+
+/*
+ * 「连接服务器」：离线时追加在状态文字右侧。
+ * 与状态文字同处一个胶囊里，用分隔线隔开，不额外占位。
+ * 在线时整段隐藏，不留空白。
+ */
+.conn-link {
+  padding-left: 7px;
+  margin-left: 2px;
+  border-left: 1px solid var(--glass-edge);
+  color: var(--card-accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.conn-link:active { opacity: .6; }
+.conn-link[hidden] { display: none; }
 
 /* 配置服务地址：仅 App 外壳内、未配置或连不上时出现，与连接状态并排 */
 .cfg-server-btn {
@@ -782,6 +831,29 @@ html[data-theme="dark"] .app-header::before {
   transition: opacity .1s;
 }
 
+/*
+ * 右滑删除提示：贴在左侧，红色渐变，方向与左滑的「已取」相反。
+ * 卡片右滑时从左边露出来。
+ */
+.swipe-hint-del {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 18px;
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 14px;
+  background: linear-gradient(270deg, rgba(207, 52, 57, 0), #cf3439);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .1s;
+}
+
 .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .store { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -982,16 +1054,31 @@ html[data-theme="dark"] .app-header::before {
 .sheet-body textarea { resize: vertical; }
 
 /* 登录 */
+/*
+ * 全屏遮罩 + 居中弹窗。
+ *
+ * 只用四边定位，不写 width/height：
+ *   写过 100vw，而 100vw 包含滚动条宽度，
+ *   会把页面横向撑开，表现为弹窗出现后底栏被挤出视口、页面能缩放。
+ *   四边定位严格贴合视口，不会溢出。
+ */
 .overlay {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   background: var(--scrim-strong);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
+  z-index: 300;
   padding: 20px;
+  box-sizing: border-box;
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
+.overlay[hidden] { display: none; }
 .sheet.center {
   background: var(--panel-bg);
   -webkit-backdrop-filter: saturate(var(--glass-sat)) blur(26px);
@@ -1651,4 +1738,81 @@ html[data-theme="dark"] .bottom-nav::after {
 
     color-scheme: dark;
   }
+}
+
+/* ---------- 下拉刷新 ---------- */
+
+/*
+ * 下拉指示器：固定在顶栏下方，随下拉距离下移。
+ * 平时完全透明且不可点，不影响任何交互。
+ */
+.pull-indicator {
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  transform: translate(-50%, -40px);
+  opacity: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--primary-ink);
+  background: var(--glass-raised);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--shadow), var(--glass-sheen);
+  -webkit-backdrop-filter: saturate(180%) blur(8px);
+  backdrop-filter: saturate(180%) blur(8px);
+  pointer-events: none;
+  transition: opacity .15s ease;
+}
+
+.pull-spin {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* 拉过阈值：提示可以松手 */
+.pull-indicator.ready .pull-text { color: var(--card-accent); }
+
+/* 正在同步：图标转起来 */
+.pull-indicator.loading .pull-spin {
+  animation: spinOnce .8s linear infinite;
+}
+
+@keyframes spinOnce {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ---------- 禁止长按选中文本 ---------- */
+
+/*
+ * App 里长按弹出「全选 / 复制」菜单很干扰：
+ * 滑动卡片、按住底栏、长按按钮都会被系统菜单抢走手势。
+ *
+ * 全局禁掉，只对真正需要复制的元素放开：
+ *   取件码 .code、单号 .tracking、输入框
+ * 这几个地方长按能选中并复制。
+ */
+html, body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input, textarea, select {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.code, .tracking, [data-copy] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }

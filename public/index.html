@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="./style.css?v=3">
+<link rel="stylesheet" href="./style.css?v=5">
 </head>
 <body>
 <div id="app">
@@ -26,25 +26,17 @@
         -->
         <span id="statBadge" class="stat-badge">待取 0</span>
         <!--
-          配置服务地址：仅在 App 外壳内、且地址未配置或连不上时显示。
-          浏览器访问时同源，无需配置，该按钮始终隐藏（由 app.js 控制）。
+          连接状态：在线/离线 + 待同步数量。
+          离线时右侧追加「连接服务器」，点击唤起 Tailscale 建立 VPN。
+          在线时整段只显示「在线」，不出现任何额外按钮。
+
+          地址配置入口不放在顶栏 —— 顶栏已经够挤，标题会被挤到换行。
+          地址配错时去「我的 → 设置」里改。
         -->
-        <button id="btnCfgServer" class="cfg-server-btn" hidden>配置服务地址</button>
-        <!-- 连接状态：在线/离线 + 待同步数量 -->
         <span id="connState" class="conn-state online" title="连接状态">
           <i class="conn-dot"></i><span id="connText">在线</span>
+          <span id="connLink" class="conn-link" hidden>连接服务器</span>
         </span>
-        <!--
-          Tailscale 快捷按钮：离线时出现，点击跳到 Tailscale 建立 VPN。
-          VPN 已连接时自动隐藏（此时应该能直接访问服务）。
-        -->
-        <button id="btnTailscale" class="tailscale-btn" hidden title="连接 Tailscale" aria-label="连接 Tailscale">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/>
-            <path d="M7 12h10M12 7v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          </svg>
-        </button>
-        <button id="btnRefresh" class="icon-btn" title="同步数据" aria-label="同步数据">⟳</button>
       </div>
     </div>
     <div class="search-row">
@@ -334,19 +326,11 @@
 
 <!-- 编辑备注 -->
 <div id="sheetEditNote" class="sheet-panel" hidden>
-  <div class="sheet-head"><h2>备注与图片</h2><button class="icon-btn sheet-close" data-close="sheetEditNote" aria-label="关闭">✕</button></div>
+  <div class="sheet-head"><h2>备注</h2><button class="icon-btn sheet-close" data-close="sheetEditNote" aria-label="关闭">✕</button></div>
   <div class="sheet-body">
     <label>备注
       <input id="editNote" placeholder="给这条包裹写点什么（如：给妈买的保健品）">
     </label>
-    <label>商品图片（选填，自动压缩）
-      <input id="editPhotoFile" type="file" accept="image/*" hidden>
-    </label>
-    <div class="row">
-      <button id="btnEditPhoto" class="btn-outline small">选择图片</button>
-      <button id="btnEditPhotoRemove" class="btn-outline small" hidden>移除图片</button>
-    </div>
-    <img id="editPhotoPreview" class="photo-preview" alt="图片预览" hidden>
     <button id="btnEditNoteSave" class="btn-primary">保存</button>
   </div>
 </div>
@@ -421,15 +405,22 @@
     <label>门店（可选）
       <input id="teachStore" placeholder="取件地点，如 阳光花园菜鸟驿站">
     </label>
-    <button id="btnTeachSave" class="btn-primary">记住并验证</button>
+    <div class="teach-actions">
+      <button id="btnTeachSave" class="btn-outline">只记格式</button>
+      <button id="btnTeachAdd" class="btn-primary">记住并添加</button>
+    </div>
     <p id="teachResult" class="muted"></p>
+    <p class="muted" style="font-size:12px;margin-top:6px">
+      「只记格式」保存识别规则，不添加记录。
+      「记住并添加」同时把这条存进待取列表。
+    </p>
   </div>
 </div>
 
 <div id="backdrop" class="backdrop" hidden></div>
 <div id="toastWrap"></div>
 
-<script src="./parser.js?v=1"></script>
-  <script src="./app.js?v=4"></script>
+<script src="./parser.js?v=2"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>
