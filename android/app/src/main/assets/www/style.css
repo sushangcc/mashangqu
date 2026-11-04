@@ -286,16 +286,33 @@ html::before {
  *   底栏（position: fixed）被挤出可见区域
  * 这是「右滑删除后底栏消失、页面跑到下面」的真正原因。
  */
+/*
+ * 横向溢出裁剪。
+ *
+ * 关键约束：不能给 html、body、#app 中任何一个设 overflow。
+ * 顶栏是 #app 的子元素，父级只要有任何 overflow（包括 overflow-x），
+ * position: sticky 就会失效，顶栏跟着页面滚走。
+ *
+ * 所以：
+ *   html / body 用 overflow-x: clip（clip 不创建滚动容器，不影响 sticky）
+ *   #app 什么都不设
+ *   横向裁剪交给真正会溢出的容器：列表和卡片本身
+ */
 #app {
   max-width: 640px;
   margin: 0 auto;
   padding-bottom: calc(148px + var(--safe-bottom));
-  overflow-x: hidden;
 }
 
 html, body {
-  overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100%;
+}
+
+/* 列表容器裁掉卡片右滑时的横向溢出 */
+#list,
+.card-list {
+  overflow-x: clip;
 }
 
 /* ---------- 顶栏 ---------- */
@@ -1815,4 +1832,31 @@ input, textarea, select {
   -webkit-user-select: text;
   user-select: text;
   -webkit-touch-callout: default;
+}
+
+
+/* ---------- 离线状态：整块作为一个按钮 ---------- */
+
+/*
+ * 离线时「离线 ｜打开VPN」是一个整体，点哪都触发同一个动作。
+ * 所以：
+ *   整块加 cursor: pointer 和按压反馈
+ *   中间的竖线只是视觉分隔，不承担点击
+ *   内部两段都不可单独交互
+ */
+.conn-state.offline {
+  cursor: pointer;
+  transition: transform .2s var(--spring), background .2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.conn-state.offline:active {
+  transform: scale(.94);
+  background: var(--glass-btn);
+}
+.conn-state.offline #connText,
+.conn-state.offline .conn-link {
+  pointer-events: none;   /* 点击事件统一落到外层 */
+}
+.conn-state.online {
+  cursor: default;
 }

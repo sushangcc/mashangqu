@@ -1352,15 +1352,41 @@ function enablePullToRefresh() {
     ind.style.opacity = '0';
   };
 
+  /*
+   * 手势判定要非常保守，否则会把页面滚动和卡片滑动一起吞掉。
+   *
+   * 只有同时满足以下条件才接管：
+   *   1. 单指
+   *   2. 页面确实在最顶端（多个来源确认）
+   *   3. 纵向位移明显大于横向（不是左右滑卡片）
+   *   4. 往下拉超过 12px
+   *
+   * 任一不满足就立刻放弃，让浏览器正常滚动。
+   */
+  let startX2 = null;
+
+  const atTop = () => {
+    const de = document.documentElement;
+    const b = document.body;
+    return (window.scrollY || 0) <= 0
+        && (de.scrollTop || 0) <= 0
+        && (b.scrollTop || 0) <= 0
+        && (window.pageYOffset || 0) <= 0;
+  };
+
   const onStart = (e) => {
     if (busy) return;
-    /* 只看单指手势 */
     if (e.touches.length !== 1) return;
-    /* 必须在页面最顶端 */
-    if (window.scrollY > 0 || document.documentElement.scrollTop > 0) return;
-    /* 弹窗里开始的手势不接管 */
+    if (!atTop()) return;
+    /*
+     * 只排除弹窗。卡片不排除 —— 在取件码区域下拉也要能刷新。
+     * 卡片上的左右滑由 enableSwipe 处理，它靠「纵向位移更大就放弃」
+     * 来让位给下拉刷新，两者不冲突。
+     */
     if (e.target.closest && e.target.closest('.sheet-panel, .overlay, #backdrop')) return;
+
     startY = e.touches[0].clientY;
+    startX2 = e.touches[0].clientX;
     pulling = false;
     dist = 0;
   };
@@ -1370,32 +1396,35 @@ function enablePullToRefresh() {
     if (e.touches.length !== 1) return;
 
     const dy = e.touches[0].clientY - startY;
+    const dx = Math.abs(e.touches[0].clientX - startX2);
 
-    /* 还没往下拉够，先不动 */
     if (!pulling) {
-      if (dy <= 8) return;
-      /* 拉的时候如果页面已经往下滚过，放弃 */
-      if (window.scrollY > 0) { startY = null; return; }
+      /*
+       * 还没接管：只在「明显纵向 + 下拉超过 12px」时才决定接管。
+       * 横向位移大于纵向时立刻放弃 —— 那是左右滑卡片。
+       */
+      if (dx > dy) { startY = null; return; }
+      if (dy <= 12) return;
+      if (!atTop()) { startY = null; return; }
       pulling = true;
     }
 
-    /* 往下拉够 → 接管手势，阻止页面滚动 */
     if (dy > 0) {
+      /* 已接管：这时才拦滚动，避免页面跟着一起动 */
       if (e.cancelable) e.preventDefault();
-
-      /* 阻尼：越拉越沉 */
       const damped = Math.min(MAX_PULL, dy * 0.55);
       setDist(damped);
-    } else if (pulling) {
-      /* 又推回去了 */
+    } else {
       setDist(0);
     }
   };
 
+  /* 松手：拉够了就同步，否则弹回 */
   const onEnd = async () => {
     if (startY === null) { reset(); return; }
     const shouldRefresh = pulling && dist >= THRESHOLD;
     startY = null;
+    startX2 = null;
     pulling = false;
 
     if (!shouldRefresh) { reset(); return; }
@@ -1423,6 +1452,8 @@ function enablePullToRefresh() {
       reset();
     }
   };
+
+
 
   /*
    * 绑到 document 而不是 window：
@@ -2411,46 +2442,80 @@ function bindEvents() {
    * 做不到真正后台建立 VPN（Android 的 VpnService 由系统把守）。
    */
   /*
-   * 「连接服务器」：向服务端发请求尝试连接。
-   *   连上了 → 状态自动变在线
-   *   连不上 → 提示原因（VPN 没连 / 地址问题）
+   * 状态胶囊整块可点（离线时）：静默连接 Tailscale。
+   *
+   * 同步数据交给下拉刷新，这里只负责 VPN 一件事，
+   * 所以「离线」和「打开VPN」不分成两个可点区域 —— 点哪都是打开 VPN。
+   *
+   * 优先静默连接（发广播给 Tailscale 的接收器，它会在后台建立 VPN），
+   * 用户不用切出去、不用点任何东西。
+   *
+   * 静默连接发出后等待几秒，再探测一次服务端：
+   *   连上了   → 提示已连接，界面自动变在线
+   *   还没连上 → 提示可以手动打开 Tailscale 看看
    */
-  $('#connLink').addEventListener('click', async (e) => {
-    e.stopPropagation();   // 不冒泡到 connState，避免同时触发打开 Tailscale
-    const link = $('#connLink');
-    if (link.dataset.busy === '1') return;
-    link.dataset.busy = '1';
-    const old = link.textContent;
-    link.textContent = '连接中…';
-
-    try {
-      const ok = await syncNow({ quiet: true });
-      if (ok) { toast('已连接服务器'); return; }
-      toast('连不上服务器');
-    } catch (err) {
-      if (err.unauthorized) { showLogin('口令已失效，请重新输入'); return; }
-      toast('连不上服务器');
-    } finally {
-      link.dataset.busy = '0';
-      link.textContent = old;
-    }
-  });
-
-  /*
-   * 「离线」状态胶囊：点击打开 Tailscale。
-   * 离线时 VPN 大概率没连，第一动作就是去连它。
-   */
-  $('#connState').addEventListener('click', () => {
+  $('#connState').addEventListener('click', async () => {
     if (!isOffline()) return;   // 在线时点击无动作
+    const wrap = $('#connState');
+    if (wrap.dataset.busy === '1') return;   // 连接中别重复点
+    wrap.dataset.busy = '1';
+
     const native = window.__MASHANGQU_NATIVE__;
-    const bridge = (native && typeof native.openTailscale === 'function')
+    const bridge = (native && typeof native.connectTailscale === 'function')
       ? native
       : (typeof window.MashangquNative !== 'undefined' ? window.MashangquNative : null);
-    if (bridge && typeof bridge.openTailscale === 'function') {
-      bridge.openTailscale();
-    } else {
-      toast('请先在系统中打开 Tailscale 并连接');
+
+    /* 没有静默连接能力（浏览器 / 旧版本）：退回打开 App */
+    if (!bridge || typeof bridge.connectTailscale !== 'function') {
+      if (bridge && typeof bridge.openTailscale === 'function') {
+        bridge.openTailscale();
+      } else {
+        toast('请先在系统中打开 Tailscale 并连接');
+      }
+      wrap.dataset.busy = '0';
+      return;
     }
+
+    /*
+     * 点击后左侧文字变「连接中…」，右侧「打开VPN」保留。
+     * 整块仍是一个按钮，只是用文字反馈进度。
+     */
+    const txt = $('#connText');
+    const old = txt ? txt.textContent : '';
+    if (txt) txt.textContent = '连接中…';
+
+    let sent = false;
+    try { sent = !!bridge.connectTailscale(); } catch (e) { sent = false; }
+
+    if (!sent) {
+      if (txt) txt.textContent = old;
+      wrap.dataset.busy = '0';
+      toast('未检测到 Tailscale，请先安装');
+      return;
+    }
+
+    /*
+     * 广播只是"请求连接"，VPN 建立要几秒。
+     * 轮询探测几次，连上就立刻提示，不必让用户干等。
+     */
+    let ok = false;
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        ok = await syncNow({ quiet: true });
+      } catch (e) { ok = false; }
+      if (ok) break;
+    }
+
+    wrap.dataset.busy = '0';
+
+    if (ok) {
+      toast('已连接服务器');
+      return;
+    }
+
+    if (txt) txt.textContent = old;
+    toast('正在连接 Tailscale，稍等再试');
   });
 
   // 下拉刷新：从列表顶部往下拉触发同步（取代顶栏的刷新按钮）

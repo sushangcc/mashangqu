@@ -152,6 +152,72 @@ class MainActivity : AppCompatActivity() {
         }
 
         /**
+         * 静默连接 Tailscale（无需用户操作）。
+         *
+         * 关键发现：Tailscale 注册了一个 IPNReceiver，监听这些广播：
+         *   com.tailscale.ipn.CONNECT_VPN      建立 VPN
+         *   com.tailscale.ipn.DISCONNECT_VPN   断开 VPN
+         *   com.tailscale.ipn.USE_EXIT_NODE    切换出口节点
+         *
+         * 实测有效：发 CONNECT_VPN 之后 Tailscale 的 StartVPNWorker 被唤醒，
+         * tun0 接口建立，系统识别到 VPN CONNECTED。
+         *
+         * 这比打开 App 界面好得多：不用用户点，也不占前台。
+         * 控制栏那个磁贴走的也是同一套逻辑（QuickToggleService），
+         * 只是它绑在 SystemUI 上，第三方 App 绑不了。
+         *
+         * @return true 表示已发出连接请求（不代表连接成功，需稍后查状态）
+         */
+        @android.webkit.JavascriptInterface
+        fun connectTailscale(): Boolean {
+            val known = listOf(
+                "com.tailscale.ipn" to "com.tailscale.ipn.IPNReceiver",
+                "com.tailscale.ipn.mdm" to "com.tailscale.ipn.IPNReceiver",
+                "com.tailscale.ipn.play" to "com.tailscale.ipn.IPNReceiver",
+            )
+            for ((pkg, recv) in known) {
+                val installed = try {
+                    packageManager.getPackageInfo(pkg, 0)
+                    true
+                } catch (e: Exception) { false }
+                if (!installed) continue
+
+                return try {
+                    /*
+                     * 必须显式指定组件，不能只 setPackage。
+                     * 实测对比：
+                     *   setPackage(com.tailscale.ipn)                 → result=0 但无任何反应
+                     *   setComponent(.../IPNReceiver)                 → VPN 成功建立
+                     * 原因是 Android 8+ 限制隐式广播，而它的 receiver
+                     * 未声明 exported，只有指定具体组件才送达。
+                     */
+                    val intent = Intent("com.tailscale.ipn.CONNECT_VPN")
+                        .setClassName(pkg, recv)
+                    sendBroadcast(intent)
+                    android.util.Log.i("MSQ_TAILSCALE", "已发送 CONNECT_VPN 到 $pkg/$recv")
+                    true
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_TAILSCALE", "发送 $pkg 失败: ${e.message}")
+                    false
+                }
+            }
+            android.util.Log.w("MSQ_TAILSCALE", "未找到 Tailscale，无法发送 CONNECT_VPN")
+            return false
+        }
+
+        /** 断开 Tailscale（与 connect 成对，便于排查） */
+        @android.webkit.JavascriptInterface
+        fun disconnectTailscale(): Boolean {
+            return try {
+                sendBroadcast(
+                    Intent("com.tailscale.ipn.DISCONNECT_VPN")
+                        .setClassName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver")
+                )
+                true
+            } catch (e: Exception) { false }
+        }
+
+        /**
          * 唤起 Tailscale。
          *
          * 做不到真正在后台建立 VPN 连接：
@@ -164,12 +230,10 @@ class MainActivity : AppCompatActivity() {
          *   com.tailscale.ipn.mdm     企业版
          */
         /**
-         * 唤起 Tailscale。
+         * 唤起 Tailscale 界面（打开 App）。
          *
-         * 做不到真正在后台建立 VPN 连接：
-         * Android 的 VpnService 由系统把守，第三方 App 无法替别的 App 启动，
-         * 这是安全设计，不是权限不够。
-         * 所以只能打开它的界面，由用户点一下「连接」。
+         * 优先用 connectTailscale() 静默连接；
+         * 这个函数是兜底：静默连接失败、或用户需要手动登录/授权时用。
          *
          * 包名不能只靠写死：Tailscale 有多个分发渠道，
          * 侧载、F-Droid、Play 商店、企业版的包名都不一样。
@@ -547,6 +611,7 @@ class MainActivity : AppCompatActivity() {
                 setDarkMode: function(d){ MashangquNative.setDarkMode(!!d); },
                 openTailscale: function(){ MashangquNative.openTailscale(); },
                 hasVpn: function(){ return MashangquNative.hasVpn(); },
+                connectTailscale: function(){ return MashangquNative.connectTailscale(); },
                 syncWidgetStats: function(p, c, d, off){
                   MashangquNative.syncWidgetStats(p|0, c|0, d|0, !!off);
                 },

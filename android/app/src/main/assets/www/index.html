@@ -33,9 +33,17 @@
           地址配置入口不放在顶栏 —— 顶栏已经够挤，标题会被挤到换行。
           地址配错时去「我的 → 设置」里改。
         -->
+        <!--
+          连接状态。
+          在线：只显示「在线」，不可点。
+          离线：整块可点，点一下静默连接 Tailscale（等同控制栏磁贴），
+                文字旁的「打开VPN」是提示，不是独立按钮。
+
+          同步数据交给下拉刷新，这个位置只负责 VPN。
+        -->
         <span id="connState" class="conn-state online" title="连接状态">
           <i class="conn-dot"></i><span id="connText">在线</span>
-          <span id="connLink" class="conn-link" hidden>连接服务器</span>
+          <span id="connLink" class="conn-link" hidden>打开VPN</span>
         </span>
       </div>
     </div>
