@@ -84,5 +84,44 @@ for (const cls of localClasses) {
   }
 }
 
+// 4. 原生桥接一致性
+/*
+ * 网页通过 window.__MASHANGQU_NATIVE__.xxx 调用原生能力，
+ * 中间靠 MainActivity 的 @JavascriptInterface 方法与注入脚本对应。
+ *
+ * 这两处任何一边拼错，都不会报错 —— 网页只是调用一个 undefined，
+ * 表现为「功能点了没反应」，极难排查。所以必须静态核对：
+ *   1. 注入脚本里 MashangquNative.xxx 调用的方法，Kotlin 里确实有
+ *   2. 网页 app.js 里 bridge.xxx 调用的方法，注入脚本里确实暴露了
+ */
+console.log('\n[原生桥接一致性]');
+const mainKt = allKt.find((s) => s.includes('@android.webkit.JavascriptInterface')) || '';
+
+const nativeCalls = new Set(
+  [...mainKt.matchAll(/MashangquNative\.(\w+)\(/g)].map((m) => m[1])
+);
+const kotlinMethods = new Set(
+  [...mainKt.matchAll(/@android\.webkit\.JavascriptInterface\s+fun\s+(\w+)\(/g)].map((m) => m[1])
+);
+const missingInKotlin = [...nativeCalls].filter((m) => !kotlinMethods.has(m));
+check('注入脚本调用的原生方法都存在', missingInKotlin.length === 0,
+  '缺失: ' + missingInKotlin.join(', '));
+
+// 网页侧：从 public/app.js 里找 bridge.xxx(
+const appJsSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+const bridgeCalls = new Set(
+  [...appJsSrc.matchAll(/\bbridge\.(\w+)\(/g)].map((m) => m[1])
+);
+const exposedInJs = new Set(
+  [...mainKt.matchAll(/^\s+(\w+):\s*function/gm)].map((m) => m[1])
+);
+/*
+ * getReminderConfig / getCalendarStatus 这类在 JS 里也可能通过
+ * typeof bridge.xxx 判断，未直接调用，故只校验真正调用到的。
+ */
+const missingInBridge = [...bridgeCalls].filter((m) => !exposedInJs.has(m));
+check('网页调用的桥接方法都已暴露', missingInBridge.length === 0,
+  '缺失: ' + missingInBridge.join(', '));
+
 console.log('\n' + (failed === 0 ? '✅ Android 一致性检查全部通过' : `❌ 发现 ${failed} 项问题`));
 process.exit(failed === 0 ? 0 : 1);

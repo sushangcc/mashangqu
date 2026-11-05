@@ -487,6 +487,214 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        /**
+         * 网页推送待取清单，供每日提醒使用。
+         *
+         * 为什么要推：提醒要在断网、App 没打开、电脑关机时也能弹，
+         * 但包裹数据在 WebView 的 localStorage 里，原生读不到。
+         * 网页每次数据变化推一份过来，原生落地后就能纯本地出通知。
+         *
+         * @param json [{"store":"","code":"","expiresAt":""}, ...]
+         */
+        @android.webkit.JavascriptInterface
+        fun syncReminderItems(json: String?) {
+            if (json.isNullOrBlank()) return
+            val ctx = this@MainActivity
+            ReminderCache.saveItems(ctx, json)
+
+            // 数据变了就重排一次：万一之前没排成功（比如刚开机），这里能补上
+            if (ReminderCache.hasAnyChannel(ctx)) {
+                ReminderScheduler.scheduleNext(ctx)
+            }
+
+            /*
+             * 需求：列表一更新就无感写入日历，覆盖旧日程。
+             *
+             * 但不能每次都写 —— 网页每 30 秒轮询一次都会推数据，
+             * 无脑重写等于每天白写上千次：耗电、还可能让通知闪。
+             * 这里用「数量 + 时间窗口配置」算一个签名，只有签名变了才真写。
+             * 时间配置变化同样会改变签名，所以改设置也会触发重写。
+             */
+            if (!ReminderCache.isCalendarEnabled(ctx)) return
+            val items = ReminderCache.items(ctx)
+            val sig = buildCalSignature(ctx, items.size)
+            if (sig == ReminderCache.calSignature(ctx)) return
+
+            runOnUiThread {
+                val ok = try {
+                    CalendarReminder.syncAll(ctx, items.size)
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_CALENDAR", "自动同步日历失败: ${e.message}")
+                    false
+                }
+                // 只有真正写成功才记录签名，否则下次数据变化时还能重试
+                if (ok) ReminderCache.setCalSignature(ctx, sig)
+            }
+        }
+
+        /** 日历内容签名：数量或时间窗口一变就该重写 */
+        private fun buildCalSignature(ctx: android.content.Context, count: Int): String =
+            count.toString() + "|" + ReminderCache.hour(ctx) + ":" + ReminderCache.minute(ctx) +
+                "|" + ReminderCache.endHour(ctx) + ":" + ReminderCache.endMinute(ctx) +
+                "|" + ReminderCache.intervalHours(ctx)
+
+        /**
+         * 设置提醒配置：两个通道开关 + 起始时间 + 截止时间 + 间隔。
+         *
+         * @param notifyOn      是否开启 App 本地通知
+         * @param calendarOn    是否写入系统日历
+         * @param startHour    起始 0-23
+         * @param startMinute  起始 0-59
+         * @param endHour      截止 0-23
+         * @param endMinute    截止 0-59
+         * @param intervalHours 间隔小时数（1-12）
+         */
+        @android.webkit.JavascriptInterface
+        fun setReminderConfig(
+            notifyOn: Boolean,
+            calendarOn: Boolean,
+            startHour: Int,
+            startMinute: Int,
+            endHour: Int,
+            endMinute: Int,
+            intervalHours: Int
+        ) {
+            val ctx = this@MainActivity
+            ReminderCache.setNotifyEnabled(ctx, notifyOn)
+            ReminderCache.setCalendarEnabled(ctx, calendarOn)
+            ReminderCache.setSchedule(ctx, startHour, startMinute, endHour, endMinute, intervalHours)
+
+            // 任意一个通道开着就要排闹钟（只开日历时也必须排）
+            if (ReminderCache.hasAnyChannel(ctx)) {
+                ReminderScheduler.scheduleNext(ctx)
+            } else {
+                ReminderScheduler.cancel(ctx)
+            }
+
+            // 时间窗口一变，已有的日历日程时刻全错了，必须重写
+            if (calendarOn) {
+                syncCalendarNow(ctx)
+            } else {
+                // 关掉日历时清空本 App 的日程，避免留下不再维护的垃圾事件
+                runOnUiThread {
+                    try {
+                        CalendarReminder.syncAll(ctx, 0)
+                    } catch (e: Exception) {
+                        android.util.Log.w("MSQ_CALENDAR", "清除日历事件失败: ${e.message}")
+                    }
+                }
+                ReminderCache.setCalSignature(ctx, "")
+            }
+
+            // App 通知开启时校验通知权限：没有权限通知弹不出来，当场提示比事后发现好
+            if (notifyOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    ctx,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    101
+                )
+            }
+
+            // 日历开启时校验日历权限
+            if (calendarOn &&
+                (!CalendarReminder.hasWritePermission(ctx) || !CalendarReminder.hasReadPermission(ctx))
+            ) {
+                ActivityCompat.requestPermissions(
+                    ctx,
+                    arrayOf(
+                        Manifest.permission.READ_CALENDAR,
+                        Manifest.permission.WRITE_CALENDAR
+                    ),
+                    102
+                )
+            }
+        }
+
+        /** 按当前配置重写日历日程（内部用，写完记签名） */
+        private fun syncCalendarNow(ctx: android.content.Context) {
+            if (!ReminderCache.isCalendarEnabled(ctx)) return
+            val items = ReminderCache.items(ctx)
+            val sig = buildCalSignature(ctx, items.size)
+            runOnUiThread {
+                val ok = try {
+                    CalendarReminder.syncAll(ctx, items.size)
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_CALENDAR", "同步日历失败: ${e.message}")
+                    false
+                }
+                if (ok) ReminderCache.setCalSignature(ctx, sig)
+            }
+        }
+
+        /** 读取当前提醒配置，供设置界面回显 */
+        @android.webkit.JavascriptInterface
+        fun getReminderConfig(): String {
+            val ctx = this@MainActivity
+            return org.json.JSONObject()
+                .put("notifyOn", ReminderCache.isNotifyEnabled(ctx))
+                .put("calendarOn", ReminderCache.isCalendarEnabled(ctx))
+                .put("hour", ReminderCache.hour(ctx))
+                .put("minute", ReminderCache.minute(ctx))
+                .put("endHour", ReminderCache.endHour(ctx))
+                .put("endMinute", ReminderCache.endMinute(ctx))
+                .put("interval", ReminderCache.intervalHours(ctx))
+                .put("window", ReminderScheduler.describeWindow(ctx))
+                .put("next", ReminderScheduler.describeNext(ctx))
+                .put("count", ReminderCache.items(ctx).size)
+                .put("canCalendar", CalendarReminder.hasWritePermission(ctx) &&
+                    CalendarReminder.hasReadPermission(ctx))
+                .toString()
+        }
+
+        /** 立即发一条预览通知，让用户当场确认「提醒长这样、能弹出来」 */
+        @android.webkit.JavascriptInterface
+        fun sendReminderPreview() {
+            val ctx = this@MainActivity
+            runOnUiThread {
+                try {
+                    val items = ReminderCache.items(ctx)
+                    val summary = ReminderReceiver.buildSummary(items, System.currentTimeMillis())
+                    ReminderReceiver.push(ctx, summary)
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_REMINDER", "预览失败: ${e.message}")
+                }
+            }
+        }
+
+        /**
+         * 写入一条「2 分钟后」的测试日程。
+         *
+         * 正式提醒要等窗口内的时刻才触发，用户没法当场判断功能是否生效，
+         * 所以单独提供一个即时可验的入口。
+         */
+        @android.webkit.JavascriptInterface
+        fun writeCalendarPreview() {
+            val ctx = this@MainActivity
+            if (!CalendarReminder.hasWritePermission(ctx) || !CalendarReminder.hasReadPermission(ctx)) {
+                ActivityCompat.requestPermissions(
+                    ctx,
+                    arrayOf(
+                        Manifest.permission.READ_CALENDAR,
+                        Manifest.permission.WRITE_CALENDAR
+                    ),
+                    102
+                )
+                return
+            }
+            runOnUiThread {
+                val ok = try {
+                    CalendarReminder.writePreviewEvent(ctx)
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_CALENDAR", "写测试日程失败: ${e.message}")
+                    false
+                }
+                toast(if (ok) "已写入 2 分钟后的测试日程，请留意通知" else "写入失败：没有可用的日历账户")
+            }
+        }
     }
 
     /**
@@ -734,6 +942,22 @@ class MainActivity : AppCompatActivity() {
                 launchTailscale: function(){ return MashangquNative.launchTailscale(); },
                 syncWidgetStats: function(p, c, d, off){
                   MashangquNative.syncWidgetStats(p|0, c|0, d|0, !!off);
+                },
+                syncReminderItems: function(json){
+                  MashangquNative.syncReminderItems(json);
+                },
+                setReminderConfig: function(notifyOn, calOn, sh, sm, eh, em, iv){
+                  MashangquNative.setReminderConfig(!!notifyOn, !!calOn, sh|0, sm|0, eh|0, em|0, iv|0);
+                },
+                getReminderConfig: function(){
+                  try { return JSON.parse(MashangquNative.getReminderConfig()); }
+                  catch (e) { return null; }
+                },
+                sendReminderPreview: function(){
+                  MashangquNative.sendReminderPreview();
+                },
+                writeCalendarPreview: function(){
+                  MashangquNative.writeCalendarPreview();
                 },
                 isNative: true
               };

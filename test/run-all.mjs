@@ -44,6 +44,8 @@ function run(script) {
         KDC_API_TOKEN: TOKEN,
         KDC_FE_BASE: BASE,
         KDC_FE_TOKEN: TOKEN,
+        KDC_REMINDER_BASE: BASE,
+        KDC_REMINDER_TOKEN: TOKEN,
       },
       stdio: 'inherit',
     });
@@ -85,7 +87,7 @@ try {
   const contractOk = await run('api-contract.test.mjs');
 
   // 4. 前端 E2E（依赖 jsdom）
-  console.log('\n【3/4】前端 E2E（jsdom）');
+  console.log('\n【3/5】前端 E2E（jsdom）');
   let feOk = false;
   try {
     feOk = await run('frontend.test.mjs');
@@ -93,10 +95,19 @@ try {
     console.error('前端 E2E 运行失败（是否已安装 jsdom？npm install --no-save --cache .npm-cache jsdom）：', e.message);
   }
 
+  // 5. 每日提醒前端逻辑（依赖 jsdom）
+  console.log('\n【4/5】每日提醒逻辑（jsdom）');
+  let reminderOk = false;
+  try {
+    reminderOk = await run('reminder.test.mjs');
+  } catch (e) {
+    console.error('提醒测试运行失败：', e.message);
+  }
+
   console.log('\n========================================');
-  console.log(`汇总：解析器 ${parserOk ? '通过 ✔' : '失败 ✘'} | API ${apiOk ? '通过 ✔' : '失败 ✘'} | App 契约 ${contractOk ? '通过 ✔' : '失败 ✘'} | 前端 E2E ${feOk ? '通过 ✔' : '失败 ✘'}`);
+  console.log(`汇总：解析器 ${parserOk ? '通过 ✔' : '失败 ✘'} | API ${apiOk ? '通过 ✔' : '失败 ✘'} | App 契约 ${contractOk ? '通过 ✔' : '失败 ✘'} | 前端 E2E ${feOk ? '通过 ✔' : '失败 ✘'} | 每日提醒 ${reminderOk ? '通过 ✔' : '失败 ✘'}`);
   console.log('========================================');
-  process.exit(apiOk && contractOk && feOk ? 0 : 1);
+  process.exit(apiOk && contractOk && feOk && reminderOk ? 0 : 1);
 } finally {
   server.kill();
   try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (e) { /* ignore */ }

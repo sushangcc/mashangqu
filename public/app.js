@@ -264,7 +264,7 @@ function queueLength() { return readQueue().length; }
 const SETTINGS_KEY = 'msq_settings_v1';
 const RULES_KEY = 'msq_rules_v1';
 
-const DEFAULT_SETTINGS = { defaultExpiryDays: 3 };
+const DEFAULT_SETTINGS = { defaultExpiryDays: 3, reminderOn: false, reminderTime: '08:30' };
 
 function readSettings() {
   try {
@@ -991,6 +991,36 @@ function notifySystem(items) {
   } catch (e) { /* ignore */ }
 }
 
+/**
+ * 把待取清单推给原生，供每日提醒使用。
+ *
+ * 为什么必须推：提醒要在断网、App 没打开、电脑关机时也能弹，
+ * 但包裹数据存在本页的 localStorage 里，原生 Kotlin 读不到
+ * （WidgetCache 里已踩过同一个坑）。推一份精简数据过去落地，
+ * 闹钟响时原生就能纯本地出通知。
+ *
+ * 只推待取的，已取的不需要提醒。
+ */
+function pushReminderItems() {
+  const bridge = window.__MASHANGQU_NATIVE__;
+  if (!bridge || typeof bridge.syncReminderItems !== 'function') return;
+
+  try {
+    const all = allCachedItems();
+    const pending = all
+      .filter((it) => it.status !== 'picked')
+      .map((it) => ({
+        store: it.store || '',
+        code: it.code || '',
+        expiresAt: it.expiresAt || '',
+      }))
+      .filter((it) => it.code);
+    bridge.syncReminderItems(JSON.stringify(pending));
+  } catch (e) {
+    /* 推送失败不影响界面 */
+  }
+}
+
 /* ---------- 渲染 ---------- */
 function renderAll() {
   renderStats();
@@ -1002,6 +1032,7 @@ function renderAll() {
   renderPage();
   renderProfile();
   pushStatsToWidget();
+  pushReminderItems();
 }
 
 /**
@@ -2553,10 +2584,232 @@ async function openSettings() {
   $('#setToken').textContent = state.token;
   $('#setExpiry').value = state.settings.defaultExpiryDays || 3;
   renderRules();
+  renderReminderSettings();
 
   // 「修改地址」只在 App 外壳内出现
   const editBtn = $('#btnEditServer');
   if (editBtn) editBtn.hidden = !isNativeShell();
+}
+
+/**
+ * 回显每日提醒设置。
+ *
+ * 优先级：原生真实状态 > 本地设置。
+ * 因为原生才是真正决定「会不会响」的一方，本地设置只是它的镜像；
+ * 两者不一致时（比如用户去系统设置里清了数据）以原生为准。
+ */
+function renderReminderSettings() {
+  const notifyEl = $('#setNotifyOn');
+  const calEl = $('#setCalendarOn');
+  const time = $('#setReminderTime');
+  const endEl = $('#setReminderEnd');
+  const ivEl = $('#setReminderInterval');
+  const hint = $('#setReminderHint');
+  const chHint = $('#setChannelHint');
+  const previewBtn = $('#btnReminderPreview');
+  const calPreviewBtn = $('#btnCalendarPreview');
+  if (!notifyEl || !time) return;
+
+  const bridge = window.__MASHANGQU_NATIVE__;
+  const native = (bridge && typeof bridge.getReminderConfig === 'function')
+    ? (() => { try { return bridge.getReminderConfig(); } catch (e) { return null; } })()
+    : null;
+
+  const toHHMM = (h, m) => String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+
+  const notifyOn = native ? !!native.notifyOn : !!state.settings.reminderNotify;
+  const calOn = native ? !!native.calendarOn : !!state.settings.reminderCalendar;
+
+  const startVal = native
+    ? toHHMM(native.hour, native.minute)
+    : (state.settings.reminderTime || '08:00');
+  const endVal = native
+    ? toHHMM(native.endHour ?? 20, native.endMinute ?? 0)
+    : (state.settings.reminderEnd || '20:00');
+
+  notifyEl.checked = notifyOn;
+  if (calEl) calEl.checked = calOn;
+  time.value = startVal;
+  if (endEl) endEl.value = endVal;
+  if (ivEl) {
+    const iv = native ? (native.interval || 4) : (state.settings.reminderInterval || 4);
+    ivEl.value = String(iv);
+    if (ivEl.value !== String(iv)) ivEl.value = '4';
+  }
+
+  if (!bridge) {
+    if (hint) hint.textContent = '定时提醒需要安装 Android App（浏览器无法后台定时）。';
+    notifyEl.disabled = true;
+    if (calEl) calEl.disabled = true;
+    time.disabled = true;
+    if (endEl) endEl.disabled = true;
+    if (ivEl) ivEl.disabled = true;
+    if (previewBtn) previewBtn.hidden = true;
+    if (calPreviewBtn) calPreviewBtn.hidden = true;
+    if (chHint) chHint.textContent = '需要安装 Android App。';
+    return;
+  }
+
+  const anyOn = notifyOn || calOn;
+  if (hint) {
+    hint.textContent = anyOn
+      ? '下次提醒：' + (native && native.next ? native.next : startVal) +
+        '（' + (native && native.window ? native.window : startVal + '–' + endVal) + '）' +
+        (native && typeof native.count === 'number' ? '，当前待取 ' + native.count + ' 个' : '')
+      : '默认 08:00 到 20:00 每 4 小时一次（一天 4 次）。全部取完则当天不打扰。';
+  }
+
+  if (chHint) {
+    if (!notifyOn && !calOn) {
+      chHint.textContent = '两个通道都未开启，不会提醒。至少开一个。';
+    } else if (calOn && native && native.canCalendar === false) {
+      chHint.textContent = '日历通道未获得授权，开启后会自动请求权限。';
+    } else if (notifyOn && calOn) {
+      chHint.textContent = '已开启两个通道：日历负责上岛，App 通知作兜底。';
+    } else if (calOn) {
+      chHint.textContent = '仅开启日历通道：提醒会出现在日历/超级岛，不会有通知栏消息。';
+    } else {
+      chHint.textContent = '仅开启 App 通知：提醒只出现在通知栏，不会写入日历。';
+    }
+  }
+
+  // 日历测试按钮只在日历通道开启时有意义
+  if (calPreviewBtn) calPreviewBtn.hidden = !calOn;
+}
+
+/**
+ * 回显「写入手机日历」设置。
+ *
+ * 单独拆一个函数是因为它依赖另一组原生数据（日历权限、日历账户），
+ * 和提醒开关不是同一回事：提醒开着但日历没授权是很常见的状态。
+ */
+function renderCalendarSettings() {
+  const el = $('#setCalendarOn');
+  const btn = $('#btnCalendarPreview');
+  if (!el) return;
+
+  const bridge = window.__MASHANGQU_NATIVE__;
+  if (!bridge || typeof bridge.getReminderConfig !== 'function') {
+    el.disabled = true;
+    if (btn) btn.hidden = true;
+    return;
+  }
+
+  let st = null;
+  try { st = bridge.getReminderConfig(); } catch (e) { st = null; }
+  el.checked = !!(st && st.calendarOn);
+}
+
+/** 保存「写入手机日历」开关 */
+function saveCalendarSettings() {
+  const el = $('#setCalendarOn');
+  if (!el) return;
+
+  /*
+   * 时间取原生里已存的那份，而不是读输入框。
+   *
+   * 原因：日历和通知共用同一个时间窗口，用户改完时间后如果页面回显
+   * 把他的输入覆盖了（比如原生返回的还是旧值），读 DOM 就会拿到旧时间，
+   * 导致日历提醒和通知提醒不在同一时刻。以原生状态为准才不会错位。
+   */
+  let hour = 8;
+  let minute = 0;
+  let endHour = 20;
+  let endMinute = 0;
+  let interval = 4;
+  let notifyOn = false;
+
+  const bridge = window.__MASHANGQU_NATIVE__;
+  if (bridge && typeof bridge.getReminderConfig === 'function') {
+    try {
+      const cfg = bridge.getReminderConfig();
+      if (cfg) {
+        hour = cfg.hour ?? 8;
+        minute = cfg.minute ?? 0;
+        endHour = cfg.endHour ?? 20;
+        endMinute = cfg.endMinute ?? 0;
+        interval = cfg.interval ?? 4;
+        notifyOn = !!cfg.notifyOn;
+      }
+    } catch (e) { /* 取不到就用默认 */ }
+  }
+
+  if (bridge && typeof bridge.setReminderConfig === 'function') {
+    try {
+      bridge.setReminderConfig(notifyOn, el.checked, hour, minute, endHour, endMinute, interval);
+    } catch (e) {
+      toast('日历设置失败：' + e.message);
+      return;
+    }
+  }
+  writeSettings({ ...readSettings(), reminderCalendar: el.checked });
+  toast(el.checked ? '已开启日历提醒（按当前时间窗口写入日程）' : '已关闭日历提醒');
+  // 授权是异步的，稍后再回显一次才能反映最新权限状态
+  setTimeout(renderReminderSettings, 600);
+}
+
+/**
+ * 把提醒设置写回原生（并镜像到本地设置，供无桥接时回显）。
+ *
+ * 两个通道开关 + 时间窗口作为一个整体提交：
+ * 它们共用同一份时间配置，分开提交会出现
+ * 「时钟已改、日历还是旧时刻」的不一致状态。
+ */
+function saveReminderSettings() {
+  const notifyEl = $('#setNotifyOn');
+  const calEl = $('#setCalendarOn');
+  const time = $('#setReminderTime');
+  const endEl = $('#setReminderEnd');
+  const ivEl = $('#setReminderInterval');
+  if (!notifyEl || !time) return;
+
+  const parse = (v, dh, dm) => {
+    const parts = String(v || '').split(':').map((x) => Number(x));
+    return [
+      Number.isFinite(parts[0]) ? parts[0] : dh,
+      Number.isFinite(parts[1]) ? parts[1] : dm,
+    ];
+  };
+  const [sh, sm] = parse(time.value, 8, 0);
+  const [eh, em] = parse(endEl && endEl.value, 20, 0);
+  const iv = ivEl ? Number(ivEl.value) || 4 : 4;
+  const notifyOn = !!notifyEl.checked;
+  const calOn = !!(calEl && calEl.checked);
+
+  // 截止早于开始时给出提示：跨夜窗口虽然支持，但多半是误操作
+  if (eh * 60 + em < sh * 60 + sm) {
+    toast('截止时间早于开始时间，将按跨夜处理');
+  }
+
+  writeSettings({
+    ...readSettings(),
+    reminderNotify: notifyOn,
+    reminderCalendar: calOn,
+    reminderTime: time.value,
+    reminderEnd: endEl ? endEl.value : '20:00',
+    reminderInterval: iv,
+  });
+
+  const bridge = window.__MASHANGQU_NATIVE__;
+  if (bridge && typeof bridge.setReminderConfig === 'function') {
+    try {
+      bridge.setReminderConfig(notifyOn, calOn, sh, sm, eh, em, iv);
+    } catch (e) {
+      toast('提醒设置失败：' + e.message);
+      return;
+    }
+  }
+  // 配置变了立刻推一次数据，避免「刚开的提醒还没数据可提醒」
+  pushReminderItems();
+
+  const parts = [];
+  if (notifyOn) parts.push('App 通知');
+  if (calOn) parts.push('日历');
+  toast(parts.length
+    ? '已开启 ' + parts.join(' + ') + '：' + time.value + '–' + (endEl ? endEl.value : '20:00') + ' 每 ' + iv + ' 小时'
+    : '已全部关闭提醒');
+
+  renderReminderSettings();
 }
 
 /**
@@ -3041,6 +3294,52 @@ function bindEvents() {
   // 设置
   $('#btnCopyUrl').addEventListener('click', () => copyWithToast(state.lanUrl || location.origin, '服务地址'));
   $('#btnSaveSettings').addEventListener('click', () => saveSettings().catch((e) => toast(e.message)));
+  // 提醒设置：改动即生效，不需要再点保存（开关类交互的惯例）
+  /*
+   * 提醒设置：任一控件改动都整体提交一次。
+   *
+   * 为什么不做「没开启就只存本地」的分支：两个通道可以只开日历不通知，
+   * 用 App 通知开关来判断是否需要下发会漏掉「只开日历」的情况。
+   * 统一提交更简单也不会错。
+   */
+  $('#setNotifyOn').addEventListener('change', () => saveReminderSettings());
+  $('#setReminderTime').addEventListener('change', () => saveReminderSettings());
+  // 截止时间与间隔同样即时生效：时间窗口一变，日历里的日程时刻就全错了
+  $('#setReminderEnd').addEventListener('change', () => saveReminderSettings());
+  $('#setReminderInterval').addEventListener('change', () => saveReminderSettings());
+  $('#btnReminderPreview').addEventListener('click', () => {
+    const bridge = window.__MASHANGQU_NATIVE__;
+    if (!bridge || typeof bridge.sendReminderPreview !== 'function') {
+      toast('预览需要 Android App');
+      return;
+    }
+    // 先推最新数据，否则预览的是上次的旧清单
+    pushReminderItems();
+    try {
+      bridge.sendReminderPreview();
+      toast('已发送预览通知');
+    } catch (e) {
+      toast('发送失败：' + e.message);
+    }
+  });
+
+  // 日历提醒
+  $('#setCalendarOn').addEventListener('change', () => saveCalendarSettings());
+  $('#btnCalendarPreview').addEventListener('click', () => {
+    const bridge = window.__MASHANGQU_NATIVE__;
+    if (!bridge || typeof bridge.writeCalendarPreview !== 'function') {
+      toast('写入日程需要 Android App');
+      return;
+    }
+    try {
+      bridge.writeCalendarPreview();
+    } catch (e) {
+      toast('写入失败：' + e.message);
+    }
+    setTimeout(renderReminderSettings, 600);
+  });
+  // App 通知开关
+  $('#setNotifyOn').addEventListener('change', () => saveReminderSettings());
   $('#btnExport').addEventListener('click', exportData);
   $('#btnImport').addEventListener('click', () => $('#importFile').click());
   $('#importFile').addEventListener('change', (e) => {

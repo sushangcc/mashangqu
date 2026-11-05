@@ -370,6 +370,61 @@
       </div>
     </div>
     <div class="setting-item">
+      <div class="setting-title">提醒方式</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <label class="switch-row" style="display:flex;align-items:flex-start;gap:8px">
+          <input id="setNotifyOn" type="checkbox" style="margin-top:3px">
+          <span>
+            <b>App 通知</b>
+            <span class="muted" style="display:block;font-size:12px">
+              通知栏弹出提醒，含取件码，数据不出本机
+            </span>
+          </span>
+        </label>
+        <label class="switch-row" style="display:flex;align-items:flex-start;gap:8px">
+          <input id="setCalendarOn" type="checkbox" style="margin-top:3px">
+          <span>
+            <b>手机日历（可上超级岛）</b>
+            <span class="muted" style="display:block;font-size:12px">
+              由系统日历提醒，小米手机上能上超级岛，换其他手机也通用。
+              标题只写数量，<b>不含取件码和门店</b>
+            </span>
+          </span>
+        </label>
+      </div>
+      <p id="setChannelHint" class="muted" style="margin-top:8px">
+        两个可单独开启，也可同时开启。
+      </p>
+    </div>
+    <div class="setting-item">
+      <div class="setting-title">提醒时间</div>
+      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="muted">从</span>
+        <input id="setReminderTime" type="time" value="08:00" style="width:105px">
+        <span class="muted">到</span>
+        <input id="setReminderEnd" type="time" value="20:00" style="width:105px">
+        <span class="muted">每</span>
+        <select id="setReminderInterval" style="width:78px">
+          <option value="1">1 小时</option>
+          <option value="2">2 小时</option>
+          <option value="3">3 小时</option>
+          <option value="4" selected>4 小时</option>
+          <option value="6">6 小时</option>
+          <option value="8">8 小时</option>
+          <option value="12">12 小时</option>
+        </select>
+        <span class="muted">一次</span>
+      </div>
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+        <button id="btnReminderPreview" class="btn-outline small">预览 App 通知</button>
+        <button id="btnCalendarPreview" class="btn-outline small">写入测试日程</button>
+      </div>
+      <p id="setReminderHint" class="muted">
+        默认 08:00 到 20:00 每 4 小时一次（一天 4 次）。全部取完则当天不打扰。
+        数据存在手机本地，电脑关机也能提醒。
+      </p>
+    </div>
+    <div class="setting-item">
       <div class="setting-title">数据备份</div>
       <div class="row">
         <button id="btnExport" class="btn-outline small">导出备份</button>

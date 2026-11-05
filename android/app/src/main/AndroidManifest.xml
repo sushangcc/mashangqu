@@ -16,6 +16,34 @@
     <uses-permission android:name="android.permission.READ_SMS" />
 
     <!--
+        每日取件提醒。
+
+        RECEIVE_BOOT_COMPLETED：闹钟在手机重启后会全部丢失，
+        必须收到开机广播后重新排一次，否则重启后就再也不提醒了。
+
+        SCHEDULE_EXACT_ALARM：Android 12+ 的精确闹钟权限。
+        不声明的话 setExact* 会抛 SecurityException；
+        声明后 targetSdk 34 下仍需用户在系统设置里手动授权，
+        因此代码里做了「拿不到精确权限就退化为非精确」的降级，
+        不会因为没授权就完全不提醒。
+    -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <!--
+        日历提醒。
+
+        把每日取件提醒写成系统日历日程，由系统日历 App 负责弹出。
+        这条路的价值：日历日程天然享有「上超级岛」的待遇，
+        且跨机型通用，不依赖小米的非公开接口。
+
+        只写不读日历内容（读取权限仅用于查询自己写入的事件做去重），
+        事件里也不含取件码 —— 详见 CalendarReminder 的注释。
+    -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+
+    <!--
         包可见性声明（Android 11 / API 30 起强制）。
         不加这段，getLaunchIntentForPackage() 与 resolveActivity()
         一律返回 null，导致小组件按钮点击无反应、深链判断永远失败。
@@ -117,6 +145,23 @@
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter android:priority="100">
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+            每日取件提醒。
+
+            exported="false"：闹钟由本 App 自己发，不需要外部调用。
+            开机与改时间这三个是系统广播，属例外：系统能投递给
+            exported=false 的接收器，所以无需对外暴露（更安全）。
+        -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
     </application>
