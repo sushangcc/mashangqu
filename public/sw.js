@@ -1,5 +1,5 @@
 /* 码上取 Service Worker —— 缓存应用外壳，API 直连网络 */
-const CACHE = 'kdc-shell-v2';
+const CACHE = 'kdc-shell-v4';
 const SHELL = [
   '/',
   '/index.html',

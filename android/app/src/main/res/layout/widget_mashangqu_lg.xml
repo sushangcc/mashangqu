@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    2×2 桌面小组件 · 液态玻璃版（LG）
+
+    与旧版 widget_mashangqu.xml 的关系：
+      尺寸、位置、层级、交互完全照搬旧版（158dp 正方形、marginTop 21dp、padding 14dp、
+      46sp 大数字、28dp 双胶囊），只替换视觉材质。
+      旧版保持原样不动，两个小部件可同时添加到桌面。
+
+    液态玻璃材质怎么落地（对照《码上取液态玻璃UI技术文档》）：
+
+      要素        网页端           本小部件
+      ─────────────────────────────────────────────────────────
+      模糊        backdrop-filter  ✗ 做不到：RemoteViews 拿不到壁纸像素，
+                                   这是 AppWidget 的权限边界，不是配置问题
+      增色        saturate()       ✗ 同上
+      叠白        rgba 白底        ✓ widget_bg_glass_lg 的分层白
+      亮边        inset 阴影       ✓ 顶亮/底暗双描边 + 左右聚光
+      折射        SVG 位移滤镜     ✗ 做不到，用多层渐变近似
+      水滴高光    径向渐变         ✓ 顶部受光渐变模拟弧面
+
+    因此观感策略与网页端一致：白度优先、模糊归零。
+    网页端文档 7.2 节已经验证「底色淡 + 强模糊 = 糊成一片」，
+    小部件连模糊都没有，就更要把白度与亮边做足。
+
+    文字可读性：
+      沿用旧版的「深色字 + 白色光晕」方案（shadowRadius 6）。
+      在任意壁纸上都能撑开字形，比加深色底更通透。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/lgWidgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!--
+        面板：158dp 正方形，top + marginTop 21dp。
+
+        这三个数值（158 / 21 / 14）是从旧版原样复制过来的，
+        对应实测结论「OPTION_APPWIDGET_MIN = 158×186dp，格子为竖长条，
+        取较短边 158dp 居中」。改这些值会偏离旧版的视觉位置。
+    -->
+    <LinearLayout
+        android:layout_width="158dp"
+        android:layout_height="158dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="21dp"
+        android:orientation="vertical"
+        android:background="@drawable/widget_bg_glass_lg"
+        android:padding="14dp">
+
+        <!-- ============ 顶部行：标题 + 刷新 ============ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <!--
+                标题：改用 letterSpacing 拉开字距，
+                与网页端 .nav-label 的字重处理方式一致，更精致。
+            -->
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="码上取"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:textColor="@color/lg_ink"
+                android:letterSpacing="0.06"
+                android:includeFontPadding="false"
+                android:shadowColor="@color/lg_glow"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="5" />
+
+            <ImageView
+                android:id="@+id/lgWidgetRefresh"
+                android:layout_width="13dp"
+                android:layout_height="13dp"
+                android:src="@drawable/ic_widget_refresh"
+                android:contentDescription="刷新"
+                android:alpha="0.55" />
+        </LinearLayout>
+
+        <!-- ============ 中部：大号待取数字 ============ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/lgWidgetCount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="—"
+                android:textSize="46sp"
+                android:textStyle="bold"
+                android:textColor="@color/lg_ink_strong"
+                android:includeFontPadding="false"
+                android:shadowColor="@color/lg_glow"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="6" />
+
+            <TextView
+                android:id="@+id/lgWidgetHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="个包裹在等你"
+                android:textSize="9sp"
+                android:textColor="@color/lg_ink_soft"
+                android:includeFontPadding="false"
+                android:shadowColor="@color/lg_glow"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="6" />
+        </LinearLayout>
+
+        <!-- ============ 底部：两个入口胶囊 ============ -->
+        <!--
+            高度 28dp、间距 3dp、weight 均分，全部照搬旧版，
+            保证点击热区与视觉位置不变。
+        -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:baselineAligned="false">
+
+            <TextView
+                android:id="@+id/lgWidgetCainiao"
+                android:layout_width="0dp"
+                android:layout_height="28dp"
+                android:layout_weight="1"
+                android:text="菜鸟"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:textColor="@color/lg_ink_strong"
+                android:gravity="center"
+                android:background="@drawable/widget_bg_pill_lg"
+                android:layout_marginEnd="3dp"
+                android:shadowColor="@color/lg_glow_soft"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="5" />
+
+            <TextView
+                android:id="@+id/lgWidgetDuoduo"
+                android:layout_width="0dp"
+                android:layout_height="28dp"
+                android:layout_weight="1"
+                android:text="多多"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:textColor="@color/lg_ink_strong"
+                android:gravity="center"
+                android:background="@drawable/widget_bg_pill_lg"
+                android:layout_marginStart="3dp"
+                android:shadowColor="@color/lg_glow_soft"
+                android:shadowDx="0"
+                android:shadowDy="0"
+                android:shadowRadius="5" />
+        </LinearLayout>
+
+    </LinearLayout>
+
+</FrameLayout>

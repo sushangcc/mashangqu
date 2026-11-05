@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    液态玻璃主面板背景（LG 版）。
+
+    与旧版 widget_bg_glass.xml 的差异，逐条对照《码上取液态玻璃UI技术文档》：
+
+      旧版                          新版（本文件）          依据
+      ──────────────────────────────────────────────────────────────────
+      白色底 6%                     白色底 18%              文档 7.1「白度是第一位的」
+      顶部受光 35%→10%→0            顶部受光 56%→21%→5%    文档 7.3「弧形受光最强一笔」
+      底部反光 12%                  底部反光 20%           文档 7.3「底部反光衬出厚度」
+      亮边 70% 单层                 顶亮底暗双层           文档 7.3「一明一暗才有厚度」
+      深色描边 12% 1dp              深色描边 14% 1dp       保留
+      ──────────────────────────────────────────────────────────────────
+      新增：左右聚光条（模拟文档 3.3 的 linear-gradient 90deg）
+      新增：内发光层（对应 nav-shadow 变量的 inset 0 0 30px）
+
+    和网页端的关键取舍：
+      网页端底栏白度 48%、模糊 1px 就够了。
+      小部件完全没有模糊能力，只能靠白度与亮边撑观感，
+      所以白度取 18%、受光取 56%，比网页端更浓 —— 否则在深色壁纸上会显得空。
+
+    XML 注释内不能出现连续两个减号。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 1. 白色底：18%，比旧版 6% 明显更实，这是玻璃存在感的来源 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#2EFFFFFF" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+
+    <!--
+        2. 顶部弧形受光：从顶 56% 向下衰减。
+        angle=270 表示从上往下，与网页端 radial-gradient at 50% -14% 的观感对应。
+    -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:type="linear"
+                android:angle="270"
+                android:startColor="#8FFFFFFF"
+                android:centerColor="#36FFFFFF"
+                android:endColor="#0DFFFFFF" />
+        </shape>
+    </item>
+
+    <!-- 3. 底部反光：从下边缘反射上来 20%，制造「光从下方穿过玻璃」的感觉 -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:type="linear"
+                android:angle="90"
+                android:startColor="#00FFFFFF"
+                android:centerColor="#0AFFFFFF"
+                android:endColor="#33FFFFFF" />
+        </shape>
+    </item>
+
+    <!--
+        4. 左右竖向聚光：对应网页端 ::before 的第三层
+        linear-gradient(90deg, 45% → transparent 8% ... 92% → 45%)。
+        Android 的 linear-gradient 只能表达单向渐变，
+        所以用左右对称的两条窄渐变条近似。
+    -->
+    <item android:left="0dp" android:right="0dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:type="linear"
+                android:angle="0"
+                android:startColor="#4DFFFFFF"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+    <item android:left="0dp" android:right="0dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:type="linear"
+                android:angle="180"
+                android:startColor="#4DFFFFFF"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+
+    <!--
+        5. 顶部亮边：2dp 白线，比旧版 1.5dp 更厚。
+        网页端底栏用的是 inset 0 3px 2px -1px 纯白，小部件按 158dp 面板等比缩到 2dp。
+    -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="24dp" />
+            <stroke
+                android:width="2dp"
+                android:color="#CCFFFFFF" />
+        </shape>
+    </item>
+
+    <!--
+        6. 底部暗边：用整体深色细描边模拟「厚度的暗侧」。
+        网页端是 inset 0 -3px 2px -1px rgba(18,30,44,.10)，
+        这里用 1dp 的 #1A0F1E2B 近似。
+    -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="24dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#1A0F1E2B" />
+        </shape>
+    </item>
+
+</layer-list>

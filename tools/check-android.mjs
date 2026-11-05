@@ -70,7 +70,7 @@ check('R 资源引用全部存在', resMissing.length === 0, '缺失: ' + resMis
 
 // 3. 本地类引用存在性（排除 kotlin/java 标准类与 android.*）
 const localClasses = ['PackageItem', 'Stats', 'StoreInfo', 'PackageListResult', 'ApiException',
-  'ApiClient', 'Prefs', 'MainActivity', 'MashangquWidget', 'WidgetCache', 'SmsReceiver'];
+  'ApiClient', 'Prefs', 'MainActivity', 'MashangquWidget', 'MashangquWidgetLg', 'WidgetCache', 'SmsReceiver'];
 const declared = new Set();
 for (const src of allKt) {
   for (const m of src.matchAll(/(?:class|object|data class)\s+(\w+)/g)) declared.add(m[1]);

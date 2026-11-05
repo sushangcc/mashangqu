@@ -22,6 +22,8 @@
   --ok: #1d7539;
   --radius: 16px;
   --radius-sm: 12px;
+  /* 取件卡片圆角：比全站默认更圆润 */
+  --card-radius: 24px;
   --shadow: 0 1px 2px rgba(18, 30, 44, .04), 0 6px 18px rgba(18, 30, 44, .06);
   --shadow-md: 0 2px 6px rgba(18, 30, 44, .06), 0 12px 28px rgba(18, 30, 44, .09);
   /* 液态玻璃材质（全站统一引用，改这里就能整体调浓淡） */
@@ -36,14 +38,27 @@
   --glass-sheen-dark: inset 0 -1px 0 rgba(255, 255, 255, .45);
   /* 按下/选中时「加深」的玻璃水滴 */
   --glass-blob-shadow: 0 3px 12px rgba(18, 30, 44, .14), inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 -2px 6px rgba(18, 30, 44, .06);
-  /* 底栏滑动指示块 */
-  /* 水滴：比底栏玻璃高 5%（底栏 .52，这里 .57 起） */
-  --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .62), rgba(255, 255, 255, .52));
-  /* 水滴边缘折射：外圈亮环与顶部高光的强度 */
-  --blob-ring: rgba(255, 255, 255, .55);
-  --blob-ring-glow: rgba(255, 255, 255, .45);
-  --blob-top-hi: rgba(255, 255, 255, .40);
-  --blob-shadow: 0 3px 12px rgba(18, 30, 44, .14), inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -2px 6px rgba(18, 30, 44, .05);
+  /* 底栏滑动指示块（胶囊）：C 配方厚玻璃，半透明白渐变 + 折射边 */
+  --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .06));
+  --blob-edge: rgba(255, 255, 255, .18);
+  /* 胶囊外投影：浅色下要柔和，深色下可加深 */
+  --blob-outer: 0 8px 22px rgba(18, 30, 44, .22);
+  /*
+   * 通用「液态玻璃胶囊」材质（.chip / .sort-btn / .fab 等共用）。
+   * 与底栏胶囊同源：backdrop 模糊 + 上下内阴影模拟玻璃厚度。
+   */
+  --lg-bg: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .10));
+  --lg-edge: rgba(255, 255, 255, .55);
+  --lg-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, .75),
+    inset 0 -1.5px 2px rgba(18, 30, 44, .16),
+    0 4px 14px rgba(18, 30, 44, .14);
+  /* 选中/按下态：玻璃加深 */
+  --lg-bg-active: linear-gradient(180deg, rgba(255, 255, 255, .42), rgba(255, 255, 255, .22));
+  --lg-shadow-active:
+    inset 0 1.5px 1px rgba(255, 255, 255, .95),
+    inset 0 -1.5px 2px rgba(18, 30, 44, .20),
+    0 5px 16px rgba(18, 30, 44, .18);
   /*
    * 底栏玻璃。
    *
@@ -53,7 +68,7 @@
    *              一明一暗才产生厚度，这是最关键的
    *   3. 受光    顶部弧形高光接近纯白
    */
-  --nav-bg: rgba(255, 255, 255, .58);
+  --nav-bg: rgba(255, 255, 255, .48);
   --nav-blur: 1px;
   --nav-sat: 200%;
   --nav-edge: rgba(255, 255, 255, .95);
@@ -84,6 +99,8 @@
     0 6px 20px -6px rgba(18, 30, 44, .18);
   /* 底栏未选中项的文字与图标颜色 */
   --nav-ink: #6f7889;
+  /* 选中项 accent 蓝：图标与文字 tint 成蓝，是 LiquidBottomTabs 的选中态区分方式 */
+  --nav-accent: #0088ff;
   /* 语义色底上的文字 */
   --on-accent: #ffffff;
   /* 浮层与输入 */
@@ -186,8 +203,22 @@ html[data-theme="dark"] {
   --glow-top: #1a222c;
 
   --glass-blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .20);
-  --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .10));
-  --blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .18);
+  /* 深色下胶囊：略高的白玻璃浮出，折射边稍亮 */
+  --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .10));
+  --blob-edge: rgba(255, 255, 255, .22);
+  --blob-outer: 0 10px 28px rgba(0, 0, 0, .42);
+  /* 通用液态玻璃胶囊：深色下白度略高才浮得出来 */
+  --lg-bg: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .07));
+  --lg-edge: rgba(255, 255, 255, .20);
+  --lg-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, .30),
+    inset 0 -1.5px 2px rgba(0, 0, 0, .35),
+    0 4px 14px rgba(0, 0, 0, .38);
+  --lg-bg-active: linear-gradient(180deg, rgba(255, 255, 255, .30), rgba(255, 255, 255, .16));
+  --lg-shadow-active:
+    inset 0 1.5px 1px rgba(255, 255, 255, .45),
+    inset 0 -1.5px 2px rgba(0, 0, 0, .40),
+    0 5px 16px rgba(0, 0, 0, .45);
 
   /* 深色玻璃：极低不透明度 + 轻微模糊，既透又不糊 */
   --glass-blur: 4px;
@@ -195,7 +226,7 @@ html[data-theme="dark"] {
    * 深色玻璃：暗而透，靠深色底 + 微弱边缘光，不靠白色堆叠。
    * 白色在深色背景上对比强烈，用多了会显得刺眼。
    */
-  --nav-bg: rgba(26, 34, 46, .72);
+  --nav-bg: rgba(26, 34, 46, .55);
   --nav-blur: 1px;
   --nav-sat: 130%;
   --nav-edge: rgba(255, 255, 255, .10);
@@ -223,12 +254,10 @@ html[data-theme="dark"] {
     inset 0 0 20px rgba(255, 255, 255, .02),
     0 6px 18px -6px rgba(0, 0, 0, .50);
   --nav-ink: #97A5B5;
+  /* 选中项 accent 蓝：深色下稍亮一点 */
+  --nav-accent: #0091ff;
   /* 深色下投影过重会让玻璃显得厚重，减到几乎不可见 */
   --bar-shadow: 0 4px 14px rgba(0, 0, 0, .18);
-  /* 深色下水滴亮环要收敛，否则一圈纯白边会过曝 */
-  --blob-ring: rgba(255, 255, 255, .22);
-  --blob-ring-glow: rgba(255, 255, 255, .10);
-  --blob-top-hi: rgba(255, 255, 255, .18);
 
   color-scheme: dark;
 }
@@ -594,8 +623,11 @@ html[data-theme="dark"] .app-header::before {
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
-  border: 1px solid var(--glass-edge);
-  background: var(--glass-raised);
+  border: 1px solid var(--lg-edge);
+  background: var(--lg-bg);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+  box-shadow: var(--lg-shadow);
   white-space: nowrap;
 }
 
@@ -624,8 +656,11 @@ html[data-theme="dark"] .app-header::before {
   font-family: inherit;
   white-space: nowrap;
   color: var(--accent, #4F6BED);
-  border: 1px solid var(--glass-edge);
-  background: var(--glass-raised);
+  border: 1px solid var(--lg-edge);
+  background: var(--lg-bg);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+  box-shadow: var(--lg-shadow);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: transform .12s ease, opacity .12s ease;
@@ -694,24 +729,26 @@ html[data-theme="dark"] .app-header::before {
 /* 排序切换 */
 .sort-row { display: flex; gap: 6px; margin-top: 8px; }
 .sort-btn {
-  border: 1px solid var(--glass-edge);
-  background: var(--glass-btn);
+  border: 1px solid var(--lg-edge);
+  background: var(--lg-bg);
   color: var(--muted);
   border-radius: 999px;
   padding: 4px 12px;
   font-size: 12px;
   cursor: pointer;
-  box-shadow: var(--glass-sheen);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: var(--lg-shadow);
   transition: background .25s ease, color .2s ease, border-color .2s ease, transform .3s var(--spring), box-shadow .25s var(--spring);
 }
 .sort-btn:active { transform: scale(.92); }
 .sort-btn:active,
 .sort-btn.active {
-  background: var(--primary-grad);
-  border-color: var(--glass-edge);
+  background: var(--lg-bg-active);
+  border-color: var(--lg-edge);
   color: var(--text);
   font-weight: 700;
-  box-shadow: var(--glass-blob-shadow);
+  box-shadow: var(--lg-shadow-active);
 }
 
 /* ---------- 门店筛选 ---------- */
@@ -727,15 +764,18 @@ html[data-theme="dark"] .app-header::before {
 .chips::-webkit-scrollbar { display: none; }
 .chip {
   flex: none;
-  border: 1px solid var(--glass-edge);
-  background: var(--glass-btn);
+  border: 1px solid var(--lg-edge);
+  background: var(--lg-bg);
   color: var(--muted);
   border-radius: 999px;
   padding: 5px 12px;
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: var(--glass-sheen);
+  /* 液态玻璃：取身后内容模糊 + 上下内阴影做厚度 */
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: var(--lg-shadow);
   transition: background .25s ease, color .2s ease, border-color .2s ease, transform .3s var(--spring), box-shadow .25s var(--spring);
 }
 .chip:active { transform: scale(.92); }
@@ -753,8 +793,8 @@ html[data-theme="dark"] .app-header::before {
 }
 .store-quick[hidden] { display: none !important; }
 .store-quick button {
-  border: 1px solid var(--glass-edge);
-  background: var(--glass-btn);
+  border: 1px solid var(--lg-edge);
+  background: var(--lg-bg);
   color: var(--muted);
   border-radius: 999px;
   padding: 4px 10px;
@@ -765,94 +805,185 @@ html[data-theme="dark"] .app-header::before {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  box-shadow: var(--glass-sheen);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+  box-shadow: var(--lg-shadow);
   transition: transform .18s var(--spring), background .2s ease;
 }
 .store-quick button:active {
   transform: scale(.94);
-  background: var(--glass-raised);
+  background: var(--lg-bg-active);
 }
 /* 选中与按下都是「玻璃加深」 */
 .chip:active,
 .chip.active {
-  background: var(--primary-grad);
-  border-color: var(--glass-edge);
+  background: var(--lg-bg-active);
+  border-color: var(--lg-edge);
   color: var(--text);
   font-weight: 700;
-  box-shadow: var(--glass-blob-shadow);
+  box-shadow: var(--lg-shadow-active);
 }
 
 /* ---------- 列表 ---------- */
 .card-list { padding: 12px 14px 0; display: flex; flex-direction: column; gap: 10px; }
 
-.card {
-  background: var(--glass-surface);
-  border: 1px solid var(--glass-edge);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow), var(--glass-sheen);
-  padding: 13px 15px 13px 17px;   /* 左侧多留 4px 给强调条 */
-  cursor: pointer;
-  position: relative;
-  overflow: hidden;               /* 滑动提示条裁剪 */
-  touch-action: pan-y;            /* 横向手势交给滑动已取，纵向保持滚动 */
-  transition: box-shadow .2s ease, background .2s ease;
-}
-.card:active { background: var(--glass-raised); box-shadow: var(--shadow-md), var(--glass-sheen); }
-
 /*
- * 左侧强调条。
+ * 取件卡片：磨砂玻璃 + 大圆角。
+ * 品牌色只做「上角一小团晕染」，且画在卡片背景层 ——
+ * 会被上方 ::before 玻璃罩的 backdrop-filter 进一步柔化，形成晕开效果。
  *
- * 用「整块覆盖 + 左边框」而不是一条独立的竖条：
- * 伪元素铺满卡片、border-radius: inherit 继承卡片圆角，
- * 只加 border-left，边框会顺着圆角曲线走，
- * 左上与左下自然弯成圆弧，不会出现直角缺口。
+ * 三层结构：
+ *   卡片 background = 白玻璃 + 左上角品牌色小晕
+ *   ::before       = 磨砂玻璃罩（模糊身后内容，也柔化上面的色晕）
+ *   ::after        = 顶部弧形受光
  */
-.card.pending::before {
+.card {
+  position: relative;
+  /* 更圆润：独立变量，比全站 --radius(16px) 大一圈 */
+  border-radius: var(--card-radius);
+  padding: 15px 17px;
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: pan-y;            /* 横向手势交给滑动已取，纵向保持滚动 */
+
+  /* 快递公司主题色（默认中性灰，见 .b-default） */
+  --brand: #8b98a8;
+
+  /* 左上角一小团品牌色晕染 + 白玻璃底 */
+  background:
+    radial-gradient(circle 120px at 0% 0%,
+      color-mix(in srgb, var(--brand) 42%, transparent) 0%,
+      color-mix(in srgb, var(--brand) 16%, transparent) 46%,
+      transparent 74%),
+    rgba(255, 255, 255, .34);
+
+  /* 玻璃边缘：亮边勾轮廓 */
+  border: 1px solid rgba(255, 255, 255, .62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .85),
+    inset 0 -1px 0 rgba(255, 255, 255, .30),
+    0 6px 20px rgba(18, 30, 44, .10);
+
+  transition: transform .3s var(--spring), box-shadow .25s ease;
+}
+
+/* 磨砂玻璃罩：模糊身后的列表/背景，也把左上角色晕柔化开 */
+.card::before {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border-left: 4px solid var(--card-accent);
-  box-sizing: border-box;
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  background: rgba(255, 255, 255, .16);
   pointer-events: none;
+  z-index: 0;
 }
 
-.card.picked { opacity: .72; background: var(--panel-bg-soft); }
-.card.picked::before {
+/* 顶部受光：玻璃上缘弧形柔光 */
+.card::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border-left: 4px solid rgba(184, 194, 207, .55);
-  box-sizing: border-box;
+  background: radial-gradient(ellipse 130% 60% at 50% -18%,
+    rgba(255, 255, 255, .50) 0%, rgba(255, 255, 255, .08) 42%, transparent 72%);
   pointer-events: none;
+  z-index: 1;
 }
 
-/* 左滑"已取"提示条 */
-.swipe-hint {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
-  width: 45%;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-right: 18px;
-  color: var(--on-accent);
-  font-weight: 700;
-  font-size: 14px;
-  background: linear-gradient(90deg, rgba(47, 158, 68, 0), #2f9e44);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity .1s;
+.card > * { position: relative; z-index: 2; }
+
+.card:active {
+  transform: scale(.99);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .85),
+    0 3px 12px rgba(18, 30, 44, .14);
+}
+
+/* 已取：玻璃保留，文字变灰 */
+.card.picked { background: rgba(255, 255, 255, .22); }
+.card.picked .store { color: var(--muted); }
+.card.picked .code { color: var(--muted); }
+.card.picked .carrier-badge { opacity: .55; }
+
+/* ===== 快递公司主题色 ===== */
+/* --brand 只用于左下角的快递公司标签（.carrier-badge） */
+.b-zt  { --brand: #0a6ed1; } /* 中通 蓝 */
+.b-yto { --brand: #a00f5a; } /* 圆通 紫红 */
+.b-sto { --brand: #00438f; } /* 申通 深蓝 */
+.b-yd  { --brand: #ff6a00; } /* 韵达 橙 */
+.b-sf  { --brand: #111111; } /* 顺丰 黑 */
+.b-jd  { --brand: #e1251b; } /* 京东 红 */
+.b-ems { --brand: #009944; } /* 邮政EMS 绿 */
+.b-jt  { --brand: #ff3d1f; } /* 极兔 橙红 */
+.b-db  { --brand: #005aa2; } /* 德邦 深蓝 */
+.b-cn  { --brand: #0088ff; } /* 菜鸟 亮蓝 */
+.b-fc  { --brand: #00a0e9; } /* 丰巢 青蓝 */
+.b-dd  { --brand: #e02e24; } /* 多多买菜 红 */
+.b-mt  { --brand: #ffc300; } /* 美团优选 黄 */
+/* 未指定快递公司：中性灰标签 */
+
+/* ===== 深色主题下的卡片 ===== */
+html[data-theme="dark"] .card {
+  /* 深色下色晕要更浓一点才看得见 */
+  background:
+    radial-gradient(circle 130px at 0% 0%,
+      color-mix(in srgb, var(--brand) 55%, transparent) 0%,
+      color-mix(in srgb, var(--brand) 22%, transparent) 46%,
+      transparent 74%),
+    rgba(255, 255, 255, .06);
+  border-color: rgba(255, 255, 255, .16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .22),
+    inset 0 -1px 0 rgba(255, 255, 255, .06),
+    0 6px 20px rgba(0, 0, 0, .40);
+}
+html[data-theme="dark"] .card::before {
+  background: rgba(20, 26, 34, .34);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(20px) saturate(150%);
+}
+html[data-theme="dark"] .card::after {
+  background: radial-gradient(ellipse 130% 60% at 50% -18%,
+    rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, .05) 42%, transparent 72%);
+}
+html[data-theme="dark"] .card.picked { background: rgba(255, 255, 255, .04); }
+html[data-theme="dark"] .code { color: var(--text); }
+html[data-theme="dark"] .btn-copy {
+  background: rgba(255, 255, 255, .12);
+  border-color: rgba(255, 255, 255, .18);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 1px 4px rgba(0, 0, 0, .30);
+}
+html[data-theme="dark"] .card-note { background: rgba(255, 255, 255, .08); }
+
+/*
+ * 卡片滑动容器。
+ *
+ * 提示条必须放在卡片外面：
+ *   之前提示条在 .card 里，而 .card 有 overflow:hidden，
+ *   卡片一滑提示条就跟着一起移走，永远露不出来 ——
+ *   表现就是「左滑取件时看不到已取提示」。
+ *
+ * 现在两层：
+ *   .card-wrap  overflow:hidden，负责裁切并承载提示条
+ *   .card       真正位移的那一层
+ */
+.card-wrap {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius);
 }
 
 /*
- * 右滑删除提示：贴在左侧，红色渐变，方向与左滑的「已取」相反。
- * 卡片右滑时从左边露出来。
+ * 「已取」提示条：贴左边，卡片右滑时从左侧露出。
+ *
+ * 方向与交互一致：
+ *   右滑 → 卡片向右移 → 左边空出来 → 显示绿色「已取」
+ *   左滑 → 卡片向左移 → 右边空出来 → 显示红色「删除」
  */
-.swipe-hint-del {
+.swipe-hint {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -865,7 +996,29 @@ html[data-theme="dark"] .app-header::before {
   color: var(--on-accent);
   font-weight: 700;
   font-size: 14px;
-  background: linear-gradient(270deg, rgba(207, 52, 57, 0), #cf3439);
+  background: linear-gradient(270deg, rgba(47, 158, 68, 0), #2f9e44);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .1s;
+}
+
+/*
+ * 「删除」提示条：贴右边，卡片左滑时从右侧露出。
+ */
+.swipe-hint-del {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 45%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 18px;
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 14px;
+  background: linear-gradient(90deg, rgba(207, 52, 57, 0), #cf3439);
   opacity: 0;
   pointer-events: none;
   transition: opacity .1s;
@@ -894,60 +1047,69 @@ html[data-theme="dark"] .app-header::before {
   margin-top: 6px;
 }
 .code {
-  font-size: 26px;
+  font-size: 27px;
   font-weight: 800;
   letter-spacing: 1px;
   font-family: "SF Mono", Consolas, "Courier New", monospace;
   font-variant-numeric: tabular-nums;
+  /* 取件码用品牌深色，与卡片色晕呼应 */
   color: var(--primary-dark);
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.card.picked .code { color: var(--muted); }
 
 .btn-copy {
   flex: none;
   margin-left: auto;
-  border: 1px solid var(--glass-edge);
-  color: var(--primary-ink);
-  background: var(--glass-raised);
+  border: 1px solid rgba(255, 255, 255, .70);
+  color: var(--text);
+  background: rgba(255, 255, 255, .55);
   border-radius: 9px;
-  padding: 4px 12px;
+  padding: 4px 13px;
   font-size: 12px;
+  font-family: inherit;
   cursor: pointer;
-  box-shadow: var(--glass-sheen);
-  transition: background .25s ease, transform .3s var(--spring), box-shadow .25s var(--spring);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 1px 4px rgba(18, 30, 44, .10);
+  transition: background .2s ease, transform .3s var(--spring);
 }
-.btn-copy:active { background: var(--primary-grad); transform: scale(.9); box-shadow: var(--glass-blob-shadow); }
+.btn-copy:active { background: rgba(255, 255, 255, .88); transform: scale(.9); }
 
 .card-meta {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 7px;
   flex-wrap: wrap;
   color: var(--muted);
   font-size: 12px;
 }
-.chip-mini {
-  background: var(--line);
-  color: var(--text);
-  border-radius: 7px;
-  padding: 1px 7px;
+
+/* 快递公司标签：实心品牌色小胶囊 */
+.carrier-badge {
+  flex: none;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--brand);
+  box-shadow: 0 1px 4px rgba(18, 30, 44, .18);
+  white-space: nowrap;
 }
+
 .tracking { cursor: pointer; text-decoration: underline dotted; }
 .time { margin-left: auto; }
 
 /* 备注 */
 .card-note {
-  margin-top: 6px;
+  margin-top: 7px;
   font-size: 12px;
-  color: var(--primary-ink);
-  background: var(--line);
+  color: var(--text);
+  background: rgba(255, 255, 255, .45);
   border-radius: 9px;
-  padding: 5px 8px;
+  padding: 5px 9px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -992,17 +1154,20 @@ html[data-theme="dark"] .app-header::before {
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  border: 1px solid var(--glass-edge);
-  background: var(--glass-raised);
+  border: 1px solid var(--lg-edge);
+  background: var(--lg-bg);
   color: var(--text);
   font-size: 26px;
   font-weight: 700;
-  box-shadow: var(--bar-shadow), var(--glass-sheen);
+  /* 液态玻璃：圆形玻璃钮 */
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: var(--lg-shadow);
   cursor: pointer;
   z-index: 30;
   transition: transform .3s var(--spring), background .25s ease, box-shadow .25s var(--spring);
 }
-.fab:active { transform: scale(.88); background: var(--primary-grad); box-shadow: var(--glass-blob-shadow); }
+.fab:active { transform: scale(.88); background: var(--lg-bg-active); box-shadow: var(--lg-shadow-active); }
 
 /* ---------- 遮罩 / 底部面板 ---------- */
 .backdrop {
@@ -1445,7 +1610,7 @@ html[data-theme="dark"] .bottom-nav::after {
   z-index: 0;
 }
 
-/* 滑动指示块：弹簧超调 + 挤压回弹 = 水滴感 */
+/* 滑动指示块：液态玻璃胶囊（C 配方：厚玻璃 + 强折射边） */
 .nav-blob {
   position: absolute;
   top: 6px;
@@ -1471,38 +1636,37 @@ html[data-theme="dark"] .bottom-nav::after {
   height: 100%;
   border-radius: 25px;
   background: var(--blob-grad);
-
-  /*
-   * 水滴的边缘折射：真实水滴会把身后背景压缩成边缘亮环。
-   * 纯 CSS 无法采样背景，用多层阴影模拟：
-   *   外圈亮环  0 0 0 1px 亮白 + 柔和扩散 = 折射聚焦的亮边
-   *   投影      向下的软影 = 浮在底栏之上
-   *   内阴影    顶部高光 + 底部暗边 = 液体厚度
-   */
+  /* 取身后内容模糊，是液态玻璃「折射感」的来源 */
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  backdrop-filter: blur(26px) saturate(160%);
+  border: 1px solid var(--blob-edge);
+  /* 多层内阴影：上亮下暗 + 左右反光，模拟玻璃厚度 */
   box-shadow:
-    0 0 0 1px var(--blob-ring),
-    0 0 6px 1px var(--blob-ring-glow),
-    0 3px 12px rgba(18, 30, 44, .14),
-    inset 0 1px 0 var(--blob-top-hi),
-    inset 0 -2px 6px rgba(18, 30, 44, .05);
+    inset 0 2px 1px rgba(255, 255, 255, .5),
+    inset 0 -2px 3px rgba(0, 0, 0, .35),
+    inset 3px 0 5px -2px rgba(255, 255, 255, .28),
+    inset -3px 0 5px -2px rgba(255, 255, 255, .28),
+    var(--blob-outer);
   position: relative;
   overflow: hidden;
 }
 
-/* 水滴受光面：中心偏上的一团柔光，强化液体感 */
-.nav-blob-inner::after {
+/* 顶部受光：玻璃上缘的弧形柔光，强化通透感 */
+.nav-blob-inner::before {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   background: radial-gradient(
-    120% 80% at 50% 12%,
-    rgba(255, 255, 255, .30) 0%,
-    rgba(255, 255, 255, .06) 42%,
-    transparent 72%
+    ellipse 120% 80% at 50% -20%,
+    rgba(255, 255, 255, .55) 0%,
+    rgba(255, 255, 255, .12) 40%,
+    transparent 70%
   );
   pointer-events: none;
+  z-index: 1;
 }
+
 .nav-blob.squash .nav-blob-inner { animation: blobSquash .52s cubic-bezier(.34, 1.56, .64, 1); }
 @keyframes blobSquash {
   0%   { transform: scale(1, 1); }
@@ -1546,8 +1710,8 @@ html[data-theme="dark"] .bottom-nav::after {
   letter-spacing: .1px;
   transition: transform .4s cubic-bezier(.34, 1.56, .64, 1);
 }
-.nav-item.active { color: var(--primary-ink); }
-.nav-item.active .nav-icon { transform: translateY(-1px) scale(1.12); }
+.nav-item.active { color: var(--nav-accent); }
+.nav-item.active .nav-icon { color: var(--nav-accent); transform: translateY(-1px) scale(1.12); }
 .nav-item.active .nav-label { transform: translateY(.5px); }
 .nav-item:active .nav-icon { transform: scale(.82); }
 
@@ -1712,10 +1876,22 @@ html[data-theme="dark"] .bottom-nav::after {
     --glow-top: #1a222c;
 
     --glass-blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .20);
-    /* 水滴：比底栏玻璃高 5%（底栏 .05，这里补偿到可见的 .10 与 .16） */
-    /* 深色下水滴贴合玻璃色调，不要纯白 */
-    --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .07));
-    --blob-shadow: 0 3px 12px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -2px 6px rgba(0, 0, 0, .18);
+    /* 深色胶囊：略高的白玻璃浮出，折射边稍亮 */
+    --blob-grad: linear-gradient(180deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .10));
+    --blob-edge: rgba(255, 255, 255, .22);
+    --blob-outer: 0 10px 28px rgba(0, 0, 0, .42);
+    /* 通用液态玻璃胶囊：深色下白度略高才浮得出来 */
+    --lg-bg: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .07));
+    --lg-edge: rgba(255, 255, 255, .20);
+    --lg-shadow:
+      inset 0 1.5px 1px rgba(255, 255, 255, .30),
+      inset 0 -1.5px 2px rgba(0, 0, 0, .35),
+      0 4px 14px rgba(0, 0, 0, .38);
+    --lg-bg-active: linear-gradient(180deg, rgba(255, 255, 255, .30), rgba(255, 255, 255, .16));
+    --lg-shadow-active:
+      inset 0 1.5px 1px rgba(255, 255, 255, .45),
+      inset 0 -1.5px 2px rgba(0, 0, 0, .40),
+      0 5px 16px rgba(0, 0, 0, .45);
 
     /* 深色玻璃：极低不透明度 + 轻微模糊，既透又不糊 */
   --glass-blur: 4px;
@@ -1723,7 +1899,7 @@ html[data-theme="dark"] .bottom-nav::after {
    * 深色玻璃：暗而透，靠深色底 + 微弱边缘光，不靠白色堆叠。
    * 白色在深色背景上对比强烈，用多了会显得刺眼。
    */
-  --nav-bg: rgba(26, 34, 46, .72);
+  --nav-bg: rgba(26, 34, 46, .55);
   --nav-blur: 1px;
   --nav-sat: 130%;
   --nav-edge: rgba(255, 255, 255, .10);
@@ -1752,9 +1928,43 @@ html[data-theme="dark"] .bottom-nav::after {
     0 6px 18px -6px rgba(0, 0, 0, .50);
   /* 深色下投影过重会让玻璃显得厚重，减到几乎不可见 */
   --bar-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+  /* 选中项 accent 蓝：深色下稍亮一点 */
+  --nav-accent: #0091ff;
 
     color-scheme: dark;
   }
+  /* 跟随系统深色时的卡片（与手动深色同一套表现） */
+  html:not([data-theme="light"]) .card {
+    background:
+      radial-gradient(circle 130px at 0% 0%,
+        color-mix(in srgb, var(--brand) 55%, transparent) 0%,
+        color-mix(in srgb, var(--brand) 22%, transparent) 46%,
+        transparent 74%),
+      rgba(255, 255, 255, .06);
+    border-color: rgba(255, 255, 255, .16);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .22),
+      inset 0 -1px 0 rgba(255, 255, 255, .06),
+      0 6px 20px rgba(0, 0, 0, .40);
+  }
+  html:not([data-theme="light"]) .card::before {
+    background: rgba(20, 26, 34, .34);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    backdrop-filter: blur(20px) saturate(150%);
+  }
+  html:not([data-theme="light"]) .card::after {
+    background: radial-gradient(ellipse 130% 60% at 50% -18%,
+      rgba(255, 255, 255, .16) 0%, rgba(255, 255, 255, .05) 42%, transparent 72%);
+  }
+  html:not([data-theme="light"]) .card.picked { background: rgba(255, 255, 255, .04); }
+  html:not([data-theme="light"]) .code { color: var(--text); }
+  html:not([data-theme="light"]) .btn-copy {
+    background: rgba(255, 255, 255, .12);
+    border-color: rgba(255, 255, 255, .18);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 1px 4px rgba(0, 0, 0, .30);
+  }
+  html:not([data-theme="light"]) .card-note { background: rgba(255, 255, 255, .08); }
 }
 
 /* ---------- 下拉刷新 ---------- */
@@ -1778,11 +1988,11 @@ html[data-theme="dark"] .bottom-nav::after {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--primary-ink);
-  background: var(--glass-raised);
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--shadow), var(--glass-sheen);
-  -webkit-backdrop-filter: saturate(180%) blur(8px);
-  backdrop-filter: saturate(180%) blur(8px);
+  background: var(--lg-bg);
+  border: 1px solid var(--lg-edge);
+  box-shadow: var(--lg-shadow);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
   pointer-events: none;
   transition: opacity .15s ease;
 }

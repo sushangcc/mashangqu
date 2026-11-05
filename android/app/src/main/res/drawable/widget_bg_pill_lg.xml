@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    液态玻璃胶囊背景（LG 版），用于「菜鸟」「多多」两个入口。
+
+    对应网页端的「lg 系列」材质体系（见 UI 文档 2.2 节）：
+
+      变量 lg-bg      线性白渐变 .22 → .10      → 本文件第 1、2 层
+      变量 lg-edge    rgba(255,255,255,.55)     → 本文件第 3 层描边
+      变量 lg-shadow  inset 上亮 + inset 下暗   → 本文件第 4、5 层
+
+    与旧版 widget_bg_pill.xml 的差异：
+      旧版只有「12% 底 + 顶部受光 + 单层 50% 亮边」三层，
+      缺少底部暗边 —— 所以旧版胶囊看起来是「平的亮片」，
+      没有网页端那种「嵌进玻璃里的厚度」。
+      新版补上下暗边，形成一明一暗。
+
+    XML 注释内不能出现连续两个减号。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 1. 胶囊底：22% 白，比面板更亮一档，形成「浮在玻璃上」的层次 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#38FFFFFF" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
+
+    <!-- 2. 顶部受光：对应 lg-bg 变量的上浅下深 -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <gradient
+                android:type="linear"
+                android:angle="270"
+                android:startColor="#59FFFFFF"
+                android:centerColor="#1AFFFFFF"
+                android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+
+    <!-- 3. 外描边：lg-edge 变量的 55% 白 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#8CFFFFFF" />
+        </shape>
+    </item>
+
+    <!--
+        4. 底部暗边：补齐「一明一暗」。
+        对应 lg-shadow 变量的 inset 0 -1.5px 2px rgba(18,30,44,.16)，
+        用 1dp 深色描边近似。
+    -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#00000000" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#29121E2C" />
+        </shape>
+    </item>
+
+</layer-list>

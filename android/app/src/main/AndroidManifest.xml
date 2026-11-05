@@ -2,6 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!--
+        读取网络状态。
+        用于监听网络变化（WiFi 切换、VPN 建立），
+        并判断当前是否在家里的局域网网段 —— 决定用内网还是 Tailscale 地址。
+        这是普通权限，安装即授予，不需要用户手动同意。
+    -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Android 13+ 通知权限 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 短信自动入库 -->
@@ -84,6 +91,23 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_mashangqu_info" />
+        </receiver>
+
+        <!--
+            桌面小组件 · 液态玻璃版。
+            与上面一个尺寸、位置、交互完全一致，只有视觉材质不同。
+            action 用独立的 WIDGET_LG_REFRESH，避免点一个刷新两个。
+        -->
+        <receiver
+            android:name=".MashangquWidgetLg"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.mashangqu.app.WIDGET_LG_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_mashangqu_lg_info" />
         </receiver>
 
         <!-- 短信自动入库：收到快递短信直接入库，无需短信转发 App -->

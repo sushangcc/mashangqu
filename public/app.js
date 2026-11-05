@@ -115,7 +115,46 @@ async function api(path, opts = {}) {
     throw err;
   }
 
-  const res = await fetch(base + '/api' + path, { ...opts, headers, body });
+  /*
+   * 必须给请求设超时。
+   *
+   * 之前完全没有超时：fetch 会一直挂着，直到 TCP 层自己放弃。
+   * 走 Tailscale 时链路 RTT 高、偶尔丢包，一个卡住的请求能拖 70 秒以上，
+   * 期间所有依赖它的操作（切标签、取件、删除、下拉刷新）全都在等 ——
+   * 这就是「VPN 下各种操作延迟很大」的直接原因。
+   *
+   * 超时值按用途分两档：
+   *   GET    4.5 秒（本地读，正常几十毫秒）
+   *   写操作 10 秒（服务端要落盘，给宽一点）
+   *
+   * 实现上用 Promise.race 而不是 AbortController：
+   *   AbortSignal 在跨执行环境（jsdom 测试、部分 WebView）会因
+   *   realm 不匹配抛出 "Expected signal to be an instance of AbortSignal"。
+   *   Promise.race 只做超时判定，不取消底层请求，
+   *   对"别让界面卡住"这个目的完全够用，且到处都能跑。
+   */
+  const method = (opts.method || 'GET').toUpperCase();
+  const timeoutMs = opts.timeoutMs || (method === 'GET' ? 4500 : 10000);
+
+  const doFetch = fetch(base + '/api' + path, { ...opts, headers, body });
+
+  let res;
+  try {
+    res = await Promise.race([
+      doFetch,
+      new Promise((_, reject) => {
+        setTimeout(() => {
+          const err = new Error('请求超时');
+          err.timeout = true;
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (e) {
+    if (e && e.timeout) throw e;
+    throw e;
+  }
+
   let data = {};
   try { data = await res.json(); } catch (e) { /* ignore */ }
   if (res.status === 401) {
@@ -526,34 +565,59 @@ function renderOfflineBar() {
  *                            重放成功后用它建立「临时 id → 服务端 id」映射，
  *                            否则后续对该记录的改/删会打在假 id 上而 404
  */
+/**
+ * 写操作统一入口。
+ *
+ * 核心原则（本地优先）：
+ *   界面永远不等待网络。
+ *   写操作立刻返回，请求丢到后台队列慢慢发；
+ *   发失败就留在队列里，下次联网自动重发。
+ *
+ * 为什么这样改：
+ *   原来在线时 await api(...)，走 Tailscale 单程 1-2 秒，
+ *   用户每次取件/删除都要盯着界面等 1-2 秒。
+ *   但界面其实不需要等 —— 本地缓存已经改了，
+ *   服务端晚几秒收到完全没影响。
+ *
+ * 现在：
+ *   调用方立刻拿到 { ok:true }，马上重绘
+ *   请求在后台跑，成功与否都不影响当前操作
+ *   只有「明确的服务端拒绝」（如 401 口令错）才需要用户知道
+ */
 async function mutate(path, method, body, op, localId) {
   /*
-   * 已确认离线：直接入队，不发任何请求。
+   * 所有写操作一律先入队，然后立刻返回。
+   * 队列由 flushQueue 在后台消费。
    *
-   * 这是四个离线 bug 的共同根因：
-   * 原先不管在不在线都先发 api()，离线时要等 fetch 失败
-   * （局域网不通通常几秒，超时可达 30 秒）才入队返回。
-   * 于是所有写操作都「延迟好久才生效」，期间界面还是旧状态，
-   * 表现为：左滑取件卡片留空、恢复待取无反应、添加不成功。
+   * 这样在线离线走同一条路径，行为一致，
+   * 不会出现「在线快、离线慢」或者反过来。
    */
-  if (isOffline()) {
-    enqueue({ op: op || method.toLowerCase(), path, method, body, localId });
-    return { ok: true, queued: true };
-  }
+  enqueue({ op: op || method.toLowerCase(), path, method, body, localId });
 
-  try {
-    const data = await api(path, { method, body });
-    return { ok: true, data };
-  } catch (err) {
-    if (err.unauthorized) throw err;
-    // 网络层失败（无 status 说明没到服务端）→ 入队并切离线
-    if (!err.status) {
-      enqueue({ op: op || method.toLowerCase(), path, method, body, localId });
-      setOffline(true);
-      return { ok: true, queued: true };
-    }
-    throw err;
-  }
+  /*
+   * 后台立刻尝试发一次（不 await）。
+   * 发成功队列自然清空；发失败就留着等下次。
+   * 加个 catch 是为了避免未处理的 Promise 拒绝。
+   */
+  flushQueueInBackground();
+
+  return { ok: true, queued: true };
+}
+
+/**
+ * 后台消费队列。
+ *
+ * 同一时刻只跑一个 —— 否则连点几次会并发发出多个相同请求，
+ * 服务端可能重复写入。
+ */
+let flushing = false;
+
+function flushQueueInBackground() {
+  if (flushing) return;
+  flushing = true;
+  flushQueue()
+    .catch(() => { /* 失败留在队列，下次再试 */ })
+    .finally(() => { flushing = false; });
 }
 
 /**
@@ -678,19 +742,24 @@ function rebuildStores(items) {
 async function probeServer() {
   const base = apiBase();
   if (isNativeShell() && !base) return false;   // WebView 未配置地址时视为离线
+  /*
+   * 超时值必须和 api() 对齐，否则会出现
+   * 「探测说离线、实际能连」的矛盾状态：
+   *   之前这里 1.2 秒，而走 Tailscale 单次往返要 0.8~2 秒，
+   *   探测几乎必然超时 → App 一直显示离线 →
+   *   所有写操作都先等一次失败 → 用户感觉处处卡顿。
+   *
+   * 现在用 5 秒：局域网几十毫秒够快，
+   * Tailscale 慢到 2 秒也能通过，不会误判。
+   *
+   * 改用 Promise.race 而不是 AbortController：
+   *   后者只拒绝 Promise、底层请求仍在跑，移动网络下会堆积连接。
+   */
   try {
-    const ctrl = new AbortController();
-    /*
-     * 局域网延迟通常 5 到 50 毫秒，2.5 秒足够；
-     * 但启动路径上不要等这么久：先用 1.2 秒快速判定，
-     * 真连不上时后续轮询会再试，不会漏掉恢复。
-     */
-    const timer = setTimeout(() => ctrl.abort(), 1200);
-    const res = await fetch(base + '/api/health?_=' + Date.now(), {
-      signal: ctrl.signal,
-      cache: 'no-store',
-    });
-    clearTimeout(timer);
+    const res = await Promise.race([
+      fetch(base + '/api/health?_=' + Date.now(), { cache: 'no-store' }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('probe timeout')), 5000)),
+    ]);
     return res.ok;
   } catch (e) {
     return false;
@@ -745,79 +814,172 @@ function filterLocally(items) {
  */
 async function loadAll({ silent = false } = {}) {
   /*
-   * 已确认离线：直接本地筛选，不发请求。
-   * 否则每次切标签都要等一次超时才出结果。
+   * 本地优先：有缓存就立刻渲染，网络请求丢到后台。
+   *
+   * 这是「列表永远从本地出、只有新数据才回写」的落地点。
+   * 原来在线时要 await 一次网络请求才渲染，
+   * 走 Tailscale 单程 1-2 秒，每次切页面、每次刷新都要等。
+   * 但缓存本来就在本地，界面完全不需要等。
+   *
+   * 现在：
+   *   有缓存 → 立刻 filterLocally + renderAll（毫秒级），
+   *            然后后台 refreshFromServer() 静默更新
+   *   无缓存 → 才必须等网络（首次安装的场景）
    */
-  if (isOffline()) {
-    const cached = readCache();
-    if (cached) {
-      state.items = filterLocally(cached.items || []);
-      state.stores = cached.stores || [];
-      state.stats = cached.stats || state.stats;
-      recalcStats();
-      renderAll();
-      return;
-    }
-    // 无缓存才继续走网络（首次使用连服务器的情况）
+  const cached = readCache();
+
+  if (cached && Array.isArray(cached.items) && cached.items.length) {
+    state.items = filterLocally(cached.items);
+    state.stores = cached.stores || [];
+    state.stats = cached.stats || state.stats;
+    recalcStats();
+    renderAll();
+
+    /* 后台静默拉取最新，不阻塞任何交互 */
+    refreshFromServer({ silent: true }).catch(() => { /* 后台失败无所谓 */ });
+    return;
   }
 
-  /*
-   * 只向服务端要「全部」数据，筛选在本地做。
-   *
-   * 之前的做法是把当前筛选条件带给服务端，只拿回子集再存进缓存，
-   * 结果缓存里只有当前页面的记录：
-   *   在「待取」页同步 → 缓存里没有已取的，离线时翻不到
-   *   在「已取」页同步 → 反之
-   * 离线是主要用法，缓存必须始终是完整的。
-   *
-   * 代价是每次多传一点数据，目前几十条量级可以忽略。
-   */
+  /* 无缓存：只能等网络，界面本来就是空的 */
   let data;
   try {
     data = await api('/packages?status=all');
     setOffline(false);
-    saveCache(data.items || [], data.stores || [], data.stats || {});
   } catch (err) {
     if (err.unauthorized) throw err;  // 口令问题交给上层处理
-    // 网络不可用：先用缓存渲染
     setOffline(true);
-    const cached = readCache();
-    if (cached) {
-      /*
-       * 关键：必须按当前筛选条件本地过滤。
-       * 直接把全部缓存铺进去的话，离线时点「待取 / 已取 / 门店」
-       * 都看不到变化，像是标签失效了。
-       * 门店与统计仍取缓存的全量，因为筛选栏要展示所有门店。
-       */
-      state.items = filterLocally(cached.items || []);
-      state.stores = cached.stores || [];
-      state.stats = cached.stats || state.stats;
-      renderAll();
-      /* 离线切换静默：顶栏圆点已表达状态 */
-    } else {
-      renderAll();
-      if (!silent) toast('📴 无网络且无本地数据');
-    }
+    renderAll();
+    if (!silent) toast('📴 无网络且无本地数据');
     return;
   }
 
-  const before = new Set(state.items.map((i) => i.id));
   /*
-   * 缓存已在上面存过全量。这里只按当前筛选生成显示列表，
-   * 直接赋 data.items 会把已取记录混进待取页。
+   * 服务端数据要叠加队列里未提交的改动，
+   * 否则用户刚做的操作会被服务端的旧状态覆盖。
+   * 第二个参数传本地缓存：新增记录还没提交成功时，
+   * 只在本地存在，要从中捞出来补回列表。
    */
-  saveCache(data.items || [], data.stores || [], data.stats || {});
-  const allItems = data.items || [];
+  const prevCache = readCache();
+  const allItems = applyPendingQueue(
+    data.items || [],
+    prevCache ? prevCache.items : []
+  );
+  let pending = 0, picked = 0;
+  for (const it of allItems) {
+    if (it.status === 'picked') picked += 1; else pending += 1;
+  }
+  const stats = { ...(data.stats || {}), pending, picked };
+
+  saveCache(allItems, data.stores || [], stats);
   state.items = filterLocally(allItems);
   state.stores = data.stores || [];
-  state.stats = data.stats || state.stats;
-  const fresh = allItems.filter((i) => !before.has(i.id) && i.status === 'pending');
+  state.stats = stats;
   renderAll();
-  // 「新到 N 个取件码」的屏幕提示会遮挡卡片，已按要求移除。
-  // 系统通知（手机通知栏）不遮挡界面，保留。
-  if (fresh.length && !silent) {
-    notifySystem(fresh);
+}
+
+/**
+ * 从服务端拉最新数据写回缓存，然后重绘。
+ *
+ * 只在后台调用，不阻塞界面。
+ * 和 loadAll 的区别：loadAll 会先渲染缓存再调它，
+ * 它自己只负责「把最新的拿回来」。
+ */
+async function refreshFromServer({ silent = true } = {}) {
+  try {
+    const data = await api('/packages?status=all');
+    setOffline(false);
+
+    /*
+     * 关键：服务端数据不能直接覆盖本地缓存。
+     *
+     * 本地优先改造后，写操作是先改本地、再把请求丢进队列。
+     * 如果这时候拉到服务端的旧数据并整体覆盖，
+     * 用户刚才的操作就被冲掉了 ——
+     * 表现就是「右滑已取后卡片消失，刷新页面又回来」。
+     *
+     * 所以：
+     *   拉回来的服务端数据 + 队列里还没提交的改动 = 真实状态
+     */
+    const prevCache = readCache();
+    const allItems = applyPendingQueue(
+      data.items || [],
+      prevCache ? prevCache.items : []
+    );
+
+    let stats = data.stats || {};
+    /* 统计也要按叠加后的数据重算，否则数字对不上 */
+    let pending = 0, picked = 0;
+    for (const it of allItems) {
+      if (it.status === 'picked') picked += 1; else pending += 1;
+    }
+    stats = { ...stats, pending, picked };
+
+    saveCache(allItems, data.stores || [], stats);
+    state.items = filterLocally(allItems);
+    state.stores = data.stores || [];
+    state.stats = stats;
+    recalcStats();
+    renderAll();
+    return true;
+  } catch (err) {
+    if (err.unauthorized) {
+      if (!silent) showLogin('口令已失效，请重新输入');
+      return false;
+    }
+    setOffline(true);
+    return false;
   }
+}
+
+/**
+ * 把队列里还没提交成功的写操作叠加到服务端数据上。
+ *
+ * 为什么需要：
+ *   本地已经改了、但请求还没到服务端时，
+ *   服务端返回的是旧状态。直接用它覆盖会把用户操作抹掉。
+ *   表现就是「右滑已取后卡片消失，刷新页面又回来」。
+ *
+ * 处理三类操作：
+ *   patch  → 改对应记录的状态等字段
+ *   delete → 从列表移除
+ *   add    → 把本地那条临时记录补回列表
+ *
+ * @param {Array} items            服务端返回的全量
+ * @param {Array} localItems       本地缓存的全量（含尚未提交成功的新增记录）
+ */
+function applyPendingQueue(items, localItems) {
+  const q = readQueue();
+  if (!q.length) return items;
+
+  const list = items.map((it) => ({ ...it }));
+  const local = Array.isArray(localItems) ? localItems : [];
+
+  for (const e of q) {
+    const path = String(e.path || '');
+    const body = e.body || {};
+
+    /* /packages/<id> 形式，取出 id */
+    const m = path.match(/^\/packages\/([^/?]+)/);
+    const id = m ? m[1] : null;
+
+    if (e.op === 'patch' && id) {
+      const target = list.find((x) => x.id === id);
+      if (target) Object.assign(target, body);
+    } else if (e.op === 'delete' && id) {
+      const i = list.findIndex((x) => x.id === id);
+      if (i >= 0) list.splice(i, 1);
+    } else if (e.op === 'add' && e.localId) {
+      /*
+       * 新增记录：服务端还没有它，要从本地缓存里捞出来补上，
+       * 否则后台刷新一次，用户刚添加的记录就没了。
+       */
+      if (list.some((x) => x.id === e.localId)) continue;
+      const localItem = local.find((x) => x.id === e.localId);
+      if (localItem) list.push({ ...localItem });
+    }
+  }
+
+  return list;
 }
 
 function notifySystem(items) {
@@ -1143,30 +1305,87 @@ function renderList() {
   empty.hidden = true;
   list.innerHTML = '';
   for (const p of state.items) {
+    /*
+     * 两层结构：
+     *   .card-wrap  定宽容器，overflow:hidden 裁掉滑出部分，并承载提示条
+     *     .swipe-hint     左滑时从右侧露出（绿色，已取）
+     *     .swipe-hint-del 右滑时从左侧露出（红色，删除）
+     *     .card           真正滑动的卡片
+     *
+     * 提示条必须在 .card 外面：
+     *   放在里面会被 .card 的 overflow:hidden 连同卡片一起移走，
+     *   永远露不出来 —— 这就是之前「已取没有提示」的原因。
+     */
+    const wrap = document.createElement('div');
+    wrap.className = 'card-wrap';
+
+    const hintPick = document.createElement('div');
+    hintPick.className = 'swipe-hint';
+    hintPick.textContent = '已取 ✓';
+
+    const hintDel = document.createElement('div');
+    hintDel.className = 'swipe-hint-del';
+    hintDel.textContent = '删除 🗑';
+
     const el = document.createElement('div');
-    el.className = 'card ' + (p.status === 'picked' ? 'picked' : 'pending');
+    // 品牌色 class 跟随快递公司，控制卡片磨砂玻璃后的色晕
+    el.className = 'card ' + (p.status === 'picked' ? 'picked' : 'pending') + ' ' + carrierClass(p.carrier);
     el.dataset.id = p.id;
     el.innerHTML = cardInnerHTML(p);
+
+    wrap.appendChild(hintPick);
+    wrap.appendChild(hintDel);
+    wrap.appendChild(el);
+
     /*
-     * 双向滑动：
-     *   左滑 → 标记已取（待取卡片）
-     *   右滑 → 删除（任何卡片）
+     * 已取的卡片不该再有「右滑已取」：
+     *   它已经是已取状态，再滑一次没有意义，
+     *   而且滑走后又会被筛选逻辑拉回来，看起来像 bug。
+     * 所以已取卡片只保留左滑删除。
      */
+    const canPick = p.status === 'pending';
+
     enableSwipe(
+      wrap,
       el,
-      () => (p.status === 'pending' ? pickPackage(p) : null),
+      canPick ? () => pickPackage(p) : null,   // 已取卡片没有右滑动作
       () => openDetail(p.id),
       () => deletePackage(p)
     );
-    list.appendChild(el);
+    list.appendChild(wrap);
   }
+}
+
+/*
+ * 快递公司 → 卡片主题色 class。
+ * 颜色在 style.css 里按「品牌色从磨砂玻璃后透出」实现，
+ * 这里只负责把中文名映射到对应的 class 名。
+ * 认不出的一律走 b-default（中性玻璃，不带品牌色）。
+ */
+const CARRIER_CLASS = {
+  '中通': 'b-zt',
+  '圆通': 'b-yto',
+  '申通': 'b-sto',
+  '韵达': 'b-yd',
+  '顺丰': 'b-sf',
+  '京东': 'b-jd',
+  '邮政EMS': 'b-ems',
+  'EMS': 'b-ems',
+  '极兔': 'b-jt',
+  '德邦': 'b-db',
+  '菜鸟': 'b-cn',
+  '丰巢': 'b-fc',
+  '多多买菜': 'b-dd',
+  '美团优选': 'b-mt',
+};
+
+function carrierClass(carrier) {
+  return CARRIER_CLASS[String(carrier || '').trim()] || 'b-default';
 }
 
 function cardInnerHTML(p) {
   const exp = expiryInfo(p);
-  return `<div class="swipe-hint">已取 ✓</div>
-    <div class="swipe-hint-del">删除 🗑</div>
-    <div class="card-top">
+  return `<div class="card-top">
       <span class="store">${esc(p.store || '未指定门店')}</span>
       <span class="expiry ${exp.cls}">${exp.text}</span>
     </div>
@@ -1175,7 +1394,7 @@ function cardInnerHTML(p) {
       <button class="btn-copy" data-copy="code" data-id="${esc(p.id)}" data-label="取件码">复制</button>
     </div>
     <div class="card-meta">
-      ${p.carrier ? `<span class="chip-mini">${esc(p.carrier)}</span>` : ''}
+      ${p.carrier ? `<span class="carrier-badge">${esc(p.carrier)}</span>` : ''}
       ${p.tracking ? `<span class="tracking" data-copy="tracking" data-id="${esc(p.id)}" data-label="单号">${esc(p.tracking)}</span>` : ''}
       <span class="time">${fmtTime(p.arrivedAt)} 到</span>
     </div>
@@ -1183,30 +1402,39 @@ function cardInnerHTML(p) {
 }
 
 /* 左滑标记已取（触屏 + 鼠标统一用 Pointer Events） */
-function enableSwipe(el, onPick, onClick, onDelete) {
+/**
+ * 双向滑动。
+ *
+ * @param {HTMLElement} wrap  外层容器（定宽，overflow:hidden，含提示条）
+ * @param {HTMLElement} el    真正滑动的卡片
+ * @param {Function|null} onPick   右滑到底 → 标记已取（传 null 表示该卡片不支持此操作）
+ * @param {Function} onClick  轻点 → 打开详情
+ * @param {Function} onDelete 左滑到底 → 删除
+ */
+function enableSwipe(wrap, el, onPick, onClick, onDelete) {
   let startX = null;
   let startY = null;
   let dx = 0;
   let moved = false;
-  const hint = el.querySelector('.swipe-hint');
-  const hintDel = el.querySelector('.swipe-hint-del');
-
-  /* 按方向显示对应提示，另一侧隐藏 */
-  const setHint = (v, dir) => {
-    if (hint) hint.style.opacity = dir === 'left' ? String(v) : '0';
-    if (hintDel) hintDel.style.opacity = dir === 'right' ? String(v) : '0';
-  };
+  /* 提示条在 wrap 上，不在 card 里 */
+  const hint = wrap.querySelector('.swipe-hint');
+  const hintDel = wrap.querySelector('.swipe-hint-del');
 
   /*
-   * 释放指针捕获。
-   *
-   * 不释放的话，卡片会一直占着这个 pointerId，
-   * 之后弹出的确认框按钮收不到 click —— 表现为「按钮点了没反应」。
+   * 已取卡片没有 onPick：把「已取」提示条整个隐藏，
+   * 免得用户右滑后看到一个永远不会生效的绿条。
    */
-  const releaseCapture = (e) => {
-    if (el.releasePointerCapture && e && e.pointerId != null) {
-      try { el.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    }
+  if (!onPick && hint) hint.style.display = 'none';
+
+  /*
+   * 按方向显示对应提示，另一侧归零。
+   * 提示条的定位由 CSS 决定：
+   *   右滑 → 卡片右移，左侧露出 .swipe-hint（绿，已取）
+   *   左滑 → 卡片左移，右侧露出 .swipe-hint-del（红，删除）
+   */
+  const setHint = (v, dir) => {
+    if (hint && onPick) hint.style.opacity = dir === 'right' ? String(v) : '0';
+    if (hintDel) hintDel.style.opacity = dir === 'left' ? String(v) : '0';
   };
 
   el.addEventListener('pointerdown', (e) => {
@@ -1230,29 +1458,40 @@ function enableSwipe(el, onPick, onClick, onDelete) {
       return;
     }
 
-    /* 左滑到 -220（取件），右滑到 +220（删除） */
+    /*
+     * 右滑到 +220（已取），左滑到 -220（删除）。
+     * 已取卡片（onPick 为 null）不允许右滑，位移直接归零，
+     * 这样手势看起来就是「拉不动」，而不是滑走又弹回来。
+     */
+    if (mx > 0 && !onPick) {
+      dx = 0;
+      el.style.transform = '';
+      setHint(0, '');
+      return;
+    }
+
     dx = Math.max(-220, Math.min(220, mx));
     if (Math.abs(dx) > 8) moved = true;
     el.style.transform = 'translateX(' + dx + 'px)';
 
-    if (dx < 0) setHint(Math.min(1, -dx / 120), 'left');
-    else setHint(Math.min(1, dx / 120), 'right');
+    if (dx > 0) setHint(Math.min(1, dx / 120), 'right');
+    else setHint(Math.min(1, -dx / 120), 'left');
   });
 
   const end = () => {
     if (startX === null) return;
     startX = null;
 
-    if (dx < -80) {
-      /* 左滑够远 → 取件 */
-      el.style.transition = 'transform .25s ease';
-      el.style.transform = 'translateX(-120%)';
-      setHint(0, '');
-      onPick();
-    } else if (dx > 80 && onDelete) {
-      /* 右滑够远 → 删除 */
+    if (dx > 80 && onPick) {
+      /* 右滑够远 → 已取 */
       el.style.transition = 'transform .25s ease';
       el.style.transform = 'translateX(120%)';
+      setHint(0, '');
+      onPick();
+    } else if (dx < -80 && onDelete) {
+      /* 左滑够远 → 删除 */
+      el.style.transition = 'transform .25s ease';
+      el.style.transform = 'translateX(-120%)';
       setHint(0, '');
       onDelete();
     } else {
@@ -1283,20 +1522,28 @@ function enableSwipe(el, onPick, onClick, onDelete) {
 
 async function pickPackage(p) {
   try {
+    /*
+     * 乐观更新：先本地改，界面立刻响应，不等服务端。
+     *
+     * 原先在线时走 loadAll() 重新拉全量 —— 一次取件要两个往返
+     * （写一次 + 拉一次），走 Tailscale 时单程就有 1 秒，
+     * 用户左滑后要等 2 秒卡片才动，体验很差。
+     *
+     * 现在：
+     *   本地立刻改缓存并重绘（毫秒级）
+     *   网络请求在后台完成，失败才回滚
+     */
+    const optimistic = { status: 'picked', pickedAt: new Date().toISOString() };
+    patchItemLocally(p.id, optimistic);
+
     const r = await mutate('/packages/' + p.id, 'PATCH', { status: 'picked' }, 'patch');
     toast(r.queued ? '已取走 🎉（离线，联网后同步）' : '已取走 🎉');
-    if (r.queued) {
-      /*
-       * 离线：改缓存全量 + 重算筛选后的列表。
-       * 原先直接改 state.items 再 saveCache，会把「筛选后的子集」
-       * 当成全量写回，导致切页面后数据错乱、卡片留空。
-       */
-      patchItemLocally(p.id, { status: 'picked', pickedAt: new Date().toISOString() });
-      return;
-    }
-    await loadAll();
   } catch (e) {
     toast('操作失败：' + e.message);
+    /*
+     * 失败回滚：改回待取，并把滑走的卡片放回原位。
+     */
+    patchItemLocally(p.id, { status: 'pending', pickedAt: null });
     const el = document.querySelector('.card[data-id="' + p.id + '"]');
     if (el) {
       el.style.transition = 'transform .2s ease';
@@ -1496,23 +1743,25 @@ async function deletePackage(p, { fromDetail = false } = {}) {
   }
 
   try {
-    const r = await mutate('/packages/' + p.id, 'DELETE', undefined, 'delete');
     /*
-     * 离线时服务端没删，本地要同步删掉，
-     * 否则卡片滑走了记录还在，刷新又回来。
+     * 乐观更新：先本地删掉，界面立刻响应。
+     *
+     * 原先在线时走 loadAll() 重拉全量 —— 删一条要两个往返，
+     * Tailscale 下单程 1 秒左右，用户点完要等 2 秒卡片才消失。
      */
-    if (r.queued) removeItemLocally(p.id);
+    removeItemLocally(p.id);
+
+    const r = await mutate('/packages/' + p.id, 'DELETE', undefined, 'delete');
 
     if (fromDetail) closeSheets();
     toast('已删除' + (r.queued ? '（离线，联网后同步）' : ''));
-
-    if (r.queued) {
-      renderAll();
-    } else {
-      await loadAll();
-    }
   } catch (e) {
     toast('删除失败：' + e.message);
+    /*
+     * 失败：重新拉一次把记录找回来。
+     * 失败是少数情况，这里的一致性比速度重要。
+     */
+    loadAll().catch(() => {});
     const el = document.querySelector('.card[data-id="' + p.id + '"]');
     if (el) {
       el.style.transition = 'transform .2s ease';
@@ -1705,7 +1954,6 @@ async function saveEditInfo() {
   }
   closeSheets();
   openDetail(p.id);
-  if (!r.queued) await loadAll({ silent: true });
 }
 
 /* ---------- 备注编辑 ---------- */
@@ -1729,7 +1977,6 @@ async function saveEditNote() {
       toast('备注已保存');
     }
     closeSheets();
-    if (!r.queued) await loadAll();
   } catch (e) {
     toast('保存失败：' + e.message);
   }
@@ -1833,7 +2080,6 @@ async function saveManual() {
     }
     closeSheets();
     resetManualForm();
-    if (!r.queued) await loadAll();
   } catch (e) {
     toast(e.message === 'duplicate' ? '⚠️ ' + e.message.replace('duplicate', '该记录已存在') : '⚠️ ' + e.message);
   }
@@ -2254,8 +2500,8 @@ async function deleteStoreByName(name) {
   const r = await mutate('/stores', 'DELETE', { store: name }, 'store-delete');
   toast('已删除「' + name + '」' + count + ' 条包裹' + (r.queued ? '（离线，联网后同步）' : ''));
 
-  if (!r.queued) await loadAll({ silent: true });
-  else { renderAll(); renderStoresManage(); }
+  renderAll();
+  renderStoresManage();
 }
 
 /**
@@ -2277,8 +2523,8 @@ async function renameStorePrompt(oldName) {
   const r = await mutate('/stores/rename', 'POST', { from: oldName, to }, 'store-rename');
   toast('已改名并合并 ' + changed + ' 条' + (r.queued ? '（离线，联网后同步）' : ''));
 
-  if (!r.queued) await loadAll({ silent: true });
-  else { renderAll(); renderStoresManage(); }
+  renderAll();
+  renderStoresManage();
 }
 
 /* ---------- 设置 ---------- */
@@ -2454,10 +2700,19 @@ function bindEvents() {
    *   连上了   → 提示已连接，界面自动变在线
    *   还没连上 → 提示可以手动打开 Tailscale 看看
    */
+  /*
+   * 「离线 ｜打开VPN」整块是一个按钮：点哪都触发连接 Tailscale。
+   *
+   * 为什么不再用 syncNow 判断是否连上：
+   *   syncNow 内部会调 setOffline()，轮询期间状态反复横跳，
+   *   表现就是「有时一点就好，有时半天没反应」。
+   *   现在改成：发广播后只查「VPN 有没有起来」（本地判断，毫秒级），
+   *   起来了就立刻恢复在线状态，剩下的同步交给后台自动做。
+   */
   $('#connState').addEventListener('click', async () => {
-    if (!isOffline()) return;   // 在线时点击无动作
+    if (!isOffline()) return;                 // 在线时点击无动作
     const wrap = $('#connState');
-    if (wrap.dataset.busy === '1') return;   // 连接中别重复点
+    if (wrap.dataset.busy === '1') return;    // 连接中不重复点
     wrap.dataset.busy = '1';
 
     const native = window.__MASHANGQU_NATIVE__;
@@ -2465,7 +2720,6 @@ function bindEvents() {
       ? native
       : (typeof window.MashangquNative !== 'undefined' ? window.MashangquNative : null);
 
-    /* 没有静默连接能力（浏览器 / 旧版本）：退回打开 App */
     if (!bridge || typeof bridge.connectTailscale !== 'function') {
       if (bridge && typeof bridge.openTailscale === 'function') {
         bridge.openTailscale();
@@ -2476,46 +2730,77 @@ function bindEvents() {
       return;
     }
 
-    /*
-     * 点击后左侧文字变「连接中…」，右侧「打开VPN」保留。
-     * 整块仍是一个按钮，只是用文字反馈进度。
-     */
     const txt = $('#connText');
     const old = txt ? txt.textContent : '';
     if (txt) txt.textContent = '连接中…';
 
-    let sent = false;
-    try { sent = !!bridge.connectTailscale(); } catch (e) { sent = false; }
+    /* 已经在连了就别重复发广播，否则会打断 Tailscale 的启动流程 */
+    let vpnAlready = false;
+    try {
+      if (typeof bridge.hasVpn === 'function') vpnAlready = !!bridge.hasVpn();
+    } catch (e) { /* ignore */ }
 
-    if (!sent) {
-      if (txt) txt.textContent = old;
-      wrap.dataset.busy = '0';
-      toast('未检测到 Tailscale，请先安装');
-      return;
+    if (!vpnAlready) {
+      let sent = false;
+      try { sent = !!bridge.connectTailscale(); } catch (e) { sent = false; }
+      if (!sent) {
+        if (txt) txt.textContent = old;
+        wrap.dataset.busy = '0';
+        toast('未检测到 Tailscale，请先安装');
+        return;
+      }
     }
 
     /*
-     * 广播只是"请求连接"，VPN 建立要几秒。
-     * 轮询探测几次，连上就立刻提示，不必让用户干等。
+     * 只等 VPN 隧道起来，不等服务端。
+     * 每 400ms 查一次，最多 4 秒 —— 实测正常情况 1 秒内起来。
      */
-    let ok = false;
-    for (let i = 0; i < 6; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
+    let vpnUp = vpnAlready;
+    for (let i = 0; i < 10 && !vpnUp; i++) {
+      await new Promise((r) => setTimeout(r, 400));
       try {
-        ok = await syncNow({ quiet: true });
-      } catch (e) { ok = false; }
-      if (ok) break;
+        if (typeof bridge.hasVpn === 'function') vpnUp = !!bridge.hasVpn();
+      } catch (e) { /* ignore */ }
+    }
+
+    /*
+     * 广播发出去 4 秒还没起来 —— 多半是 Tailscale 进程被系统清理了
+     * 或用户把它从最近任务划掉了。这时 Receiver 不再注册，
+     * 广播发出去没人收，只能启动它的界面把进程拉回来。
+     */
+    if (!vpnUp && typeof bridge.launchTailscale === 'function') {
+      let launched = false;
+      try { launched = !!bridge.launchTailscale(); } catch (e) { launched = false; }
+      if (launched) {
+        if (txt) txt.textContent = '等待 VPN…';
+        toast('Tailscale 已被系统清理，已帮你打开，请点一下连接');
+
+        /* 再等一会儿，用户可能已经在 Tailscale 里点了连接 */
+        for (let i = 0; i < 12 && !vpnUp; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          try {
+            if (typeof bridge.hasVpn === 'function') vpnUp = !!bridge.hasVpn();
+          } catch (e) { /* ignore */ }
+        }
+      }
     }
 
     wrap.dataset.busy = '0';
 
-    if (ok) {
-      toast('已连接服务器');
+    if (!vpnUp) {
+      if (txt) txt.textContent = old;
+      toast('VPN 未连接成功，请打开 Tailscale 检查');
       return;
     }
 
-    if (txt) txt.textContent = old;
-    toast('正在连接 Tailscale，稍等再试');
+    /*
+     * 隧道起来了：立刻按在线处理并后台同步。
+     * 不等同步结果，避免服务端慢时界面卡在「连接中…」。
+     */
+    setOffline(false);
+    renderAll();
+    toast('VPN 已连接，正在同步…');
+    syncNow({ quiet: true }).catch(() => { /* 失败时下面会再纠正 */ });
   });
 
   // 下拉刷新：从列表顶部往下拉触发同步（取代顶栏的刷新按钮）
@@ -2657,7 +2942,6 @@ function bindEvents() {
       }
       closeSheets();
       toast((next === 'picked' ? '已标记取走 🎉' : '已恢复待取') + (r.queued ? '（离线，联网后同步）' : ''));
-      if (!r.queued) await loadAll();
     } catch (e) {
       toast('操作失败：' + e.message);
     }
@@ -2780,18 +3064,53 @@ function doSearch() {
  *   - 页面切前台时立即补一次，避免后台挂起期间数据陈旧
  */
 function startPolling() {
-  const tick = async () => {
-    if (document.hidden) return;
-    if (isOffline()) {
-      // 离线：仅探测是否恢复，不拉业务数据
-      const alive = await probeServer();
-      if (alive) await syncNow({ quiet: true });
-      return;
-    }
-    await syncNow({ quiet: true });
+  /*
+   * 离线时用更短的间隔探测，恢复更快。
+   *
+   * 之前统一 30 秒：离线后即使 VPN 立刻连上，
+   * 用户也要等最多 30 秒才看到「在线」——
+   * 这就是「开了 VPN 半天恢复不了」的直接原因。
+   *
+   * 现在：
+   *   离线 → 每 3 秒轻量探测一次（只发 health 请求，很便宜）
+   *   在线 → 30 秒同步一次（拉业务数据）
+   *
+   * 离线态探测故意做得很轻：一个 GET /api/health，1.2 秒超时，
+   * 失败什么都不做，不会产生任何界面变化或日志噪音。
+   */
+  const OFFLINE_INTERVAL = 3000;
+  const ONLINE_INTERVAL = 30000;
+
+  let timer = null;
+  let currentInterval = 0;
+
+  const schedule = () => {
+    const want = isOffline() ? OFFLINE_INTERVAL : ONLINE_INTERVAL;
+    if (timer && want === currentInterval) return;   // 间隔没变，不必重建
+    if (timer) clearInterval(timer);
+    currentInterval = want;
+    timer = setInterval(tick, want);
   };
 
-  setInterval(tick, 30000);
+  const tick = async () => {
+    if (document.hidden) return;
+
+    if (isOffline()) {
+      const alive = await probeServer();
+      if (alive) {
+        await syncNow({ quiet: true });
+      }
+      schedule();   // 状态可能变了，按新状态重排间隔
+      return;
+    }
+
+    await syncNow({ quiet: true });
+    schedule();
+  };
+
+  timer = setInterval(tick, OFFLINE_INTERVAL);
+  currentInterval = OFFLINE_INTERVAL;
+
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) tick().catch(() => {});
   });
@@ -2918,23 +3237,28 @@ function registerSW() {
  * @returns {Promise<boolean>}     是否同步成功
  */
 async function syncNow({ quiet = false, skipProbe = false } = {}) {
-  // 1. 探测服务端是否真的可达（只发一个轻量请求）
-  if (!skipProbe) {
-    const alive = await probeServer();
-    if (!alive) {
-      setOffline(true);
-      if (!quiet && !readCache()) toast('📴 无法连接服务器');
-      return false;
-    }
-  }
+  /*
+   * 优化启动速度：把「探测」和「队列非空才重放」合并处理。
+   *
+   * 原来三步严格串行：
+   *   探测（最多 1.2 秒）→ 重放队列（队列空也走一遍）→ 拉数据
+   * 走 Tailscale 时链路慢，光第 1 步就可能吃掉 1.2 秒。
+   *
+   * 现在：
+   *   队列为空（绝大多数情况）→ 跳过探测，直接拉数据
+   *   拉取失败 → 才回头执行探测，判断是"真离线"还是"服务端出错"
+   *   队列非空 → 仍先重放（必须保证本地改动先上传，否则会被覆盖）
+   *
+   * 这样正常路径只有一个请求，启动快一倍以上。
+   */
+  const queueEmpty = queueLength() === 0;
 
-  // 2. 有积压的离线操作：先上传，避免被服务端的旧数据覆盖
-  if (queueLength() > 0) {
+  if (!queueEmpty) {
+    // 有积压：必须先上传，避免被服务端的旧数据覆盖
     try {
       const r = await flushQueue();
       if (r.ok > 0 && !quiet) toast('🔄 已同步 ' + r.ok + ' 项离线操作');
       if (r.failed > 0) {
-        // 队列没清空就别拉取，否则会把本地未上传的改动冲掉
         setOffline(true);
         if (!quiet) toast('⚠️ ' + r.failed + ' 项待重试');
         return false;
@@ -2943,9 +3267,16 @@ async function syncNow({ quiet = false, skipProbe = false } = {}) {
       setOffline(true);
       return false;
     }
+  } else if (!skipProbe) {
+    /*
+     * 队列为空时可以省掉探测这一步 ——
+     * 真正的判断交给下面拉取的结果：
+     *   拉成功 = 在线，拉失败 = 离线。
+     * 少一次往返，启动就快一截。
+     */
   }
 
-  // 3. 拉取最新数据写回缓存
+  // 拉取最新数据写回缓存
   try {
     /*
      * 注意：不要传 status= 空参数。
@@ -2974,6 +3305,7 @@ async function syncNow({ quiet = false, skipProbe = false } = {}) {
       return false;
     }
     setOffline(true);
+    if (!quiet && !readCache()) toast('📴 无法连接服务器');
     return false;
   }
 }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    液态玻璃小组件声明（LG 版）。
+
+    尺寸配置与旧版 widget_mashangqu_info.xml 完全一致：
+      110dp 最小尺寸 / 70dp 可缩放下限 / 双向 resizeMode
+    这样两个小部件在桌面上占的格子一样，用户可自由替换。
+
+    previewImage 暂时沿用同一个启动图标。
+    若要区分，可以后续单独出一张 LG 版预览图再替换。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/widget_mashangqu_lg"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="70dp"
+    android:minResizeHeight="70dp"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen"
+    android:previewImage="@mipmap/ic_launcher"
+    android:description="@string/widget_lg_description" />

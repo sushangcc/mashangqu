@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    液态玻璃小组件专用颜色。
+
+    与旧版 widget_mashangqu.xml 里硬编码的 #38424F / #0A1117 / #2A3442 分离开，
+    这样新小部件独立演进，不影响旧版。
+-->
+<resources>
+
+    <!--
+        文字色：比旧版略微提亮一档。
+        液态玻璃的白度做了加强（见 widget_bg_glass_lg），
+        底色更亮时旧版的 #0A1117 会显得偏硬，这里回退一点点。
+    -->
+    <color name="lg_ink">#3A4553</color>
+    <color name="lg_ink_strong">#101A24</color>
+    <color name="lg_ink_soft">#2F3A48</color>
+
+    <!--
+        文字光晕：强光晕把字形轮廓撑开，
+        这是替代「深色底」的可读性方案（沿用旧版结论）。
+    -->
+    <color name="lg_glow">#F2FFFFFF</color>
+    <color name="lg_glow_soft">#E6FFFFFF</color>
+
+</resources>

@@ -74,11 +74,24 @@ class MashangquWidget : AppWidgetProvider() {
         const val URI_CAINIAO_PICKUP = "guoguo://go/pickup_page_native"
         const val URI_PDD_OPEN = "pddopen://"
 
-        /** 供 MainActivity 在数据变化后主动刷新所有小组件实例 */
+        /**
+         * 供 MainActivity 在数据变化后主动刷新所有小组件实例。
+         *
+         * 必须同时刷新液态玻璃版（[MashangquWidgetLg]）：
+         * 两个小部件共用同一份 [WidgetCache]，用户可能只放了 LG 版在桌面。
+         * 只刷旧版会导致 LG 版数字滞后。
+         *
+         * 这里是所有刷新路径的汇合点（pushStats / refreshAsync / onUpdate 最终都走到这），
+         * 因此只需在此处补一行，不必在每条路径上分别加。
+         *
+         * 不会造成递归：LG 版的 updateAll 只做 updateAppWidget，不回调 refreshAsync。
+         */
         fun updateAll(context: Context) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, MashangquWidget::class.java))
             for (id in ids) mgr.updateAppWidget(id, buildViews(context))
+
+            MashangquWidgetLg.updateAll(context)
         }
 
         /**

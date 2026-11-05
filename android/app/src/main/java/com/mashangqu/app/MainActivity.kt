@@ -60,6 +60,82 @@ class MainActivity : AppCompatActivity() {
         requestPermissions()
         // 启动时自检一次并写日志，便于用 adb logcat 确认深链是否可用
         runDeepLinkDiagnostics()
+        // 监听网络变化，地址该切换时立刻换
+        watchNetworkChange()
+    }
+
+    /**
+     * 监听网络变化，网络条件变了就重新注入地址。
+     *
+     * 为什么必须监听：
+     *   注入地址原来只在 onPageFinished 时做一次。
+     *   但「该用哪个地址」依赖当前网络：
+     *     在家 WiFi   → 局域网地址
+     *     开了 VPN    → Tailscale 地址可用
+     *     移动数据    → 只能走 Tailscale
+     *   这三种情况随时会切，不重新注入的话，
+     *   页面会一直用启动那一刻的旧地址 ——
+     *   表现就是「VPN 明明连上了，App 半天不恢复在线」。
+     */
+    private fun watchNetworkChange() {
+        try {
+            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                as android.net.ConnectivityManager
+
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    android.util.Log.i("MSQ_NET", "网络可用，重新注入地址")
+                    /* 稍等一下：VPN 刚建立时接口地址可能还没就绪 */
+                    window.decorView.postDelayed({ reinjectAddress() }, 800)
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    android.util.Log.i("MSQ_NET", "网络断开")
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: android.net.Network,
+                    caps: android.net.NetworkCapabilities
+                ) {
+                    /* VPN 状态变化也走这里 */
+                    val hasVpn = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                    android.util.Log.i("MSQ_NET", "网络能力变化 VPN=$hasVpn")
+                }
+            })
+        } catch (e: Exception) {
+            android.util.Log.w("MSQ_NET", "注册网络监听失败: ${e.message}")
+        }
+    }
+
+    /**
+     * 重新计算并注入服务地址。
+     *
+     * 只更新 localStorage 里的地址，然后让页面重新探测连接。
+     * 不重新加载页面 —— 那样会丢掉当前滚动位置和正在编辑的表单。
+     */
+    private fun reinjectAddress() {
+        val newBase = Prefs.activeUrl(this)
+        val oldBase = prefs.getString("last_injected_base", "") ?: ""
+
+        /* 地址没变就不折腾，避免无谓的重连 */
+        if (newBase == oldBase) {
+            /* 但可能只是 VPN 刚连上、同一地址现在通了，让页面重试一次 */
+            webView.evaluateJavascript(
+                "try{ if (typeof syncNow==='function') syncNow({quiet:true}); }catch(e){}",
+                null
+            )
+            return
+        }
+
+        android.util.Log.i("MSQ_NET", "地址切换: $oldBase -> $newBase")
+
+        val baseJs = org.json.JSONObject.quote(newBase)
+        webView.evaluateJavascript(
+            "(function(){ try { localStorage.setItem('msq_server', $baseJs);" +
+            " if (typeof syncNow==='function') syncNow({quiet:true}); } catch(e){} })();",
+            null
+        )
+        prefs.edit().putString("last_injected_base", newBase).apply()
     }
 
     /**
@@ -170,6 +246,20 @@ class MainActivity : AppCompatActivity() {
          */
         @android.webkit.JavascriptInterface
         fun connectTailscale(): Boolean {
+            return sendTailscaleBroadcast("com.tailscale.ipn.CONNECT_VPN")
+        }
+
+        /**
+         * 发 Tailscale 内部广播。
+         *
+         * 必须显式指定组件，不能只 setPackage。
+         * 实测对比：
+         *   setPackage(com.tailscale.ipn)    → result=0 但无任何反应
+         *   setClassName(.../IPNReceiver)    → VPN 成功建立
+         * 原因是 Android 8+ 限制隐式广播，而它的 receiver
+         * 未声明 exported，只有指定具体组件才送达。
+         */
+        private fun sendTailscaleBroadcast(action: String): Boolean {
             val known = listOf(
                 "com.tailscale.ipn" to "com.tailscale.ipn.IPNReceiver",
                 "com.tailscale.ipn.mdm" to "com.tailscale.ipn.IPNReceiver",
@@ -183,18 +273,9 @@ class MainActivity : AppCompatActivity() {
                 if (!installed) continue
 
                 return try {
-                    /*
-                     * 必须显式指定组件，不能只 setPackage。
-                     * 实测对比：
-                     *   setPackage(com.tailscale.ipn)                 → result=0 但无任何反应
-                     *   setComponent(.../IPNReceiver)                 → VPN 成功建立
-                     * 原因是 Android 8+ 限制隐式广播，而它的 receiver
-                     * 未声明 exported，只有指定具体组件才送达。
-                     */
-                    val intent = Intent("com.tailscale.ipn.CONNECT_VPN")
-                        .setClassName(pkg, recv)
+                    val intent = Intent(action).setClassName(pkg, recv)
                     sendBroadcast(intent)
-                    android.util.Log.i("MSQ_TAILSCALE", "已发送 CONNECT_VPN 到 $pkg/$recv")
+                    android.util.Log.i("MSQ_TAILSCALE", "已发送 $action 到 $pkg/$recv")
                     true
                 } catch (e: Exception) {
                     android.util.Log.w("MSQ_TAILSCALE", "发送 $pkg 失败: ${e.message}")
@@ -208,13 +289,44 @@ class MainActivity : AppCompatActivity() {
         /** 断开 Tailscale（与 connect 成对，便于排查） */
         @android.webkit.JavascriptInterface
         fun disconnectTailscale(): Boolean {
-            return try {
-                sendBroadcast(
-                    Intent("com.tailscale.ipn.DISCONNECT_VPN")
-                        .setClassName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver")
-                )
-                true
-            } catch (e: Exception) { false }
+            return sendTailscaleBroadcast("com.tailscale.ipn.DISCONNECT_VPN")
+        }
+
+        /**
+         * 强制拉起 Tailscale 进程。
+         *
+         * 场景：用户把 Tailscale 从最近任务里划掉、或系统清理了它的后台，
+         * 此时它的 IPNReceiver 不再注册 —— CONNECT_VPN 广播发出去没人收，
+         * 表现就是「点了没用」。
+         *
+         * 这种情况只能启动它的 Activity 把进程拉回来：
+         * 进程起来后 VpnService 才有机会重建，之后广播才重新有效。
+         *
+         * 副作用：会短暂把 Tailscale 界面切到前台。
+         * 所以只在「广播已发但 VPN 仍未起来」时才调用，不默认执行。
+         */
+        @android.webkit.JavascriptInterface
+        fun launchTailscale(): Boolean {
+            val candidates = listOf(
+                "com.tailscale.ipn",
+                "com.tailscale.ipn.mdm",
+                "com.tailscale.ipn.play",
+            )
+            for (pkg in candidates) {
+                if (launchPackage(pkg)) return true
+            }
+            /* 已知包名都不行，扫一遍所有应用找 tailscale */
+            try {
+                val all = packageManager.getInstalledApplications(0)
+                for (app in all) {
+                    val pkg = app.packageName ?: continue
+                    if (!pkg.contains("tailscale", ignoreCase = true)) continue
+                    if (launchPackage(pkg)) return true
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MSQ_TAILSCALE", "枚举应用失败: ${e.message}")
+            }
+            return false
         }
 
         /**
@@ -594,8 +706,15 @@ class MainActivity : AppCompatActivity() {
      *   2. 暴露 openSettings() 与 setDarkMode()，供网页回调原生能力
      */
     private fun injectNativeBridge() {
-        val base = prefs.getString("base_url", "") ?: ""
+        /*
+         * 用 activeUrl 而不是直接读 base_url：
+         * 它会判断当前 WiFi 是否与局域网地址同网段，
+         * 在家自动用内网（快），出门自动用 Tailscale。
+         */
+        val base = Prefs.activeUrl(this)
         val token = prefs.getString("token", "") ?: ""
+        /* 记下这次注入的地址，网络变化时用它判断是否需要重新注入 */
+        prefs.edit().putString("last_injected_base", base).apply()
         // 用 JSON 序列化避免引号/反斜杠破坏脚本
         val baseJs = org.json.JSONObject.quote(base)
         val tokenJs = org.json.JSONObject.quote(token)
@@ -612,6 +731,7 @@ class MainActivity : AppCompatActivity() {
                 openTailscale: function(){ MashangquNative.openTailscale(); },
                 hasVpn: function(){ return MashangquNative.hasVpn(); },
                 connectTailscale: function(){ return MashangquNative.connectTailscale(); },
+                launchTailscale: function(){ return MashangquNative.launchTailscale(); },
                 syncWidgetStats: function(p, c, d, off){
                   MashangquNative.syncWidgetStats(p|0, c|0, d|0, !!off);
                 },
