@@ -219,23 +219,31 @@ check('推送条目不含 raw 原文', sample && sample.raw === undefined, JSON.
 
 // ---------- 3. 设置界面 ----------
 const notifyEl = $('#setNotifyOn');
-const timeEl = $('#setReminderTime');
-const endEl = $('#setReminderEnd');
+const startBtn = $('#btnPickStart');
+const endBtn = $('#btnPickEnd');
 const ivEl = $('#setReminderInterval');
 check('设置页存在 App 通知开关', !!notifyEl);
 check('设置页存在日历开关', !!$('#setCalendarOn'));
-check('设置页存在提醒时间', !!timeEl);
-check('设置页存在截止时间', !!endEl);
+check('设置页存在开始时间按钮', !!startBtn);
+check('设置页存在截止时间按钮', !!endBtn);
 check('设置页存在间隔选择', !!ivEl);
-check('默认开始时间 08:00', timeEl && timeEl.value === '08:00', timeEl && timeEl.value);
-check('默认截止时间 20:00', endEl && endEl.value === '20:00', endEl && endEl.value);
+check('默认开始时间 08:00', startBtn && startBtn.textContent.trim() === '08:00',
+  startBtn && startBtn.textContent.trim());
+check('默认截止时间 19:00', endBtn && endBtn.textContent.trim() === '19:00',
+  endBtn && endBtn.textContent.trim());
 check('默认间隔 4 小时', ivEl && ivEl.value === '4', ivEl && ivEl.value);
 
-// 模拟用户打开 App 通知并改时间
-if (notifyEl && timeEl && endEl && ivEl) {
+// 时间用自绘选择器而不是原生 type=time
+check('时间不再用原生 time 输入框', $('#setReminderTime') === null);
+check('存在滑动选择器容器', !!$('#timePicker'));
+check('选择器有小时轮', !!$('#tpHour'));
+check('选择器有分钟轮', !!$('#tpMinute'));
+
+// 模拟用户打开 App 通知并改时间（时间按钮是文本，直接改 textContent）
+if (notifyEl && startBtn && endBtn && ivEl) {
   const before = bridgeLog.configs.length;
-  timeEl.value = '07:15';
-  endEl.value = '21:30';
+  startBtn.textContent = '07:15';
+  endBtn.textContent = '21:30';
   ivEl.value = '3';
   notifyEl.checked = true;
   notifyEl.dispatchEvent(new window.Event('change'));

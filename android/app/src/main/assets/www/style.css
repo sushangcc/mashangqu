@@ -1211,7 +1211,7 @@ html[data-theme="dark"] .card-note { background: rgba(255, 255, 255, .08); }
   backdrop-filter: blur(18px);
   z-index: 2;
 }
-.sheet-head h2 { margin: 0; font-size: 16px; }
+.sheet-head h2 { margin: 0; font-size: 18px; font-weight: 800; }
 
 .sheet-body { padding: 8px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
 
@@ -1381,10 +1381,296 @@ html[data-theme="dark"] .card-note { background: rgba(255, 255, 255, .08); }
 .store-mgr .muted { flex: none; }
 .btn-danger.small { padding: 6px 10px; font-size: 12px; }
 
-/* 设置 */
-.setting-item { border-top: 1px solid var(--line); padding-top: 12px; }
-.setting-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
-.setting-desc { font-size: 13px; color: var(--text); }
+/* ===== 设置页 ===== */
+/*
+ * 三级层级：
+ *   一级「设置」     —— 弹层标题（.sheet-head h2）
+ *   二级 分组标题    —— 16px 加粗深色，与内容明显区分
+ *   三级 行内标题    —— 14px 常规
+ * 组与组之间用分隔线 + 大留白隔开。
+ */
+.settings-body { gap: 0; padding-top: 0; }
+
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  /* 标题上留白 > 下留白：视觉上标题归属于它下方的内容 */
+  padding: 20px 0 16px;
+}
+/* 组间分隔线：第一条不要 */
+.setting-group + .setting-group { border-top: 1px solid var(--line); }
+.setting-group:first-child { padding-top: 6px; }
+
+/* 二级标题：比内容标题更大更醒目，且紧贴其下内容 */
+.setting-group-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: .2px;
+  padding-left: 2px;
+}
+
+/* 行：左说明、右控件 */
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-edge);
+  border-radius: 14px;
+  box-shadow: var(--glass-sheen);
+}
+
+/* 组内相邻两行贴在一起，形成连续卡片 */
+.setting-row + .setting-row { margin-top: -10px; }
+.setting-row.divided { margin-top: 4px; }
+.setting-row.span-top { border-radius: 14px 14px 0 0; }
+
+.sr-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+/* 三级标题：常规字重，弱于分组标题 */
+.sr-name { font-size: 14px; font-weight: 500; color: var(--text); }
+.sr-hint { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.sr-value {
+  flex: none;
+  font-size: 13px;
+  font-family: Consolas, monospace;
+  color: var(--text);
+  word-break: break-all;
+  text-align: right;
+  max-width: 52%;
+}
+
+/* 服务地址：独占一整行显示，长地址也不挤 */
+.sr-code {
+  display: block;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-edge);
+  border-radius: 14px;
+  box-shadow: var(--glass-sheen);
+  font-family: Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--text);
+  word-break: break-all;
+}
+
+/* 按钮行：与上面输入行同宽，靠右对齐 */
+.sr-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+.sr-actions.right { justify-content: flex-end; }
+
+/* 说明文字（灰色小字，整行） */
+.sr-note {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* 数字输入：带单位 */
+.sr-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.num-input { width: 64px; text-align: center; }
+.sr-unit { font-size: 13px; color: var(--muted); }
+
+/* 时间三列：合成一张卡片，格子之间用竖线分隔 */
+.time-block {
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-edge);
+  border-radius: 14px;
+  box-shadow: var(--glass-sheen);
+  overflow: hidden;
+}
+.time-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+}
+.tg-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+}
+/* 相邻格子之间的竖向分隔线 */
+.tg-cell + .tg-cell { border-left: 1px solid var(--line); }
+.tg-label { font-size: 11px; color: var(--muted); }
+.sheet-body .tg-cell input, .sheet-body .tg-cell select {
+  border: none;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  width: 100%;
+  outline: none;
+}
+/*
+ * 时间按钮：替代 <input type="time">。
+ *
+ * 原生时间控件在 Android WebView 里会弹出「钟表式」选择器，
+ * 表盘拖指针的操作在手机上很别扭，而且样式跟液态玻璃完全不搭。
+ * 改成普通按钮 + 自绘滑动滚轮，观感和操作都统一。
+ */
+.sheet-body .tg-cell .time-pick {
+  border: none;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  width: 100%;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+/* ---------- 滑动时间选择器 ---------- */
+.time-picker-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, .38);
+  backdrop-filter: blur(2px);
+}
+.time-picker-card {
+  width: 100%;
+  max-width: 420px;
+  margin: 0 8px 8px;
+  padding: 14px 16px 16px;
+  border-radius: 20px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--glass-edge);
+  box-shadow: 0 -8px 40px rgba(0, 0, 0, .22);
+}
+.time-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.time-picker-head h3 { font-size: 15px; margin: 0; color: var(--text); }
+.time-picker-head button {
+  border: none;
+  background: transparent;
+  color: var(--accent, #2b6cff);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+
+/*
+ * 滚轮容器。
+ * 用两列（时 / 分）+ scroll-snap 实现：滚到哪一格就吸附到哪一格，
+ * 松手即选中，不需要额外确认按钮。
+ * 中间那条高亮带是「当前选中」的视觉基准。
+ */
+.time-wheels {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  height: 180px;
+  overflow: hidden;
+}
+.time-wheels::before {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  height: 40px;
+  transform: translateY(-50%);
+  border-radius: 10px;
+  background: var(--accent-soft, rgba(43, 108, 255, .10));
+  pointer-events: none;
+}
+.time-wheel {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  height: 100%;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.time-wheel::-webkit-scrollbar { display: none; }
+/* 上下留白，让第一格和最后一格也能滚到正中间 */
+.time-wheel-pad { height: 70px; flex: none; }
+.time-wheel-item {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  scroll-snap-align: center;
+  cursor: pointer;
+  transition: color .12s, font-weight .12s;
+}
+.time-wheel-item.active {
+  color: var(--text);
+  font-weight: 700;
+}
+.time-wheel-sep {
+  display: flex;
+  align-items: center;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+  z-index: 1;
+}
+/* 深色主题下中间高亮带要更明显 */
+[data-theme="dark"] .time-picker-card { background: #1b1f26; }
+
+/* 开关行：整行可点，右侧开关 */
+/* 注意：需覆盖 .sheet-body label 的纵向排列 */
+.sheet-body label.setting-row.switch-row {
+  flex-direction: row;
+  align-items: center;
+  font-size: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.switch-row input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--nav-accent);
+  cursor: pointer;
+}
+.switch-row input[type="checkbox"]:disabled { opacity: .4; cursor: not-allowed; }
+/* 开关行内的说明文字不吃 label 的灰色 */
+.switch-row .sr-name { color: var(--text); }
 .muted { color: var(--muted); font-size: 12px; margin: 4px 0; }
 .row { display: flex; align-items: center; gap: 10px; }
 code {

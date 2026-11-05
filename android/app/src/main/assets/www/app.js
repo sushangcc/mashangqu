@@ -1816,6 +1816,108 @@ function closeSheets() {
   $('#backdrop').hidden = true;
 }
 
+/* ---------- 滑动时间选择器 ---------- */
+
+/** 一格的高度，必须与 CSS 里 .time-wheel-item 的 height 一致 */
+const TP_ITEM_H = 40;
+
+let tpState = { hour: 8, minute: 0, resolve: null, target: 'start' };
+
+/**
+ * 打开时间选择器。
+ *
+ * 为什么不用 <input type="time">：
+ *   Android WebView 会弹原生「钟表式」表盘，拖指针选时间很别扭，
+ *   而且那个弹窗是系统的，跟液态玻璃风格完全不搭。
+ *   这里自绘两个滚轮，滑动吸附选中，手感接近 iOS 的时间选择。
+ *
+ * @param {string} title    标题（选择开始时间 / 结束时间）
+ * @param {string} current  当前值 HH:MM
+ * @param {string} target   'start' | 'end'，用于完成后分派
+ * @returns {Promise<string>} 选择结果 HH:MM
+ */
+function openTimePicker(title, current, target = 'start') {
+  return new Promise((resolve) => {
+    const overlay = $('#timePicker');
+    if (!overlay) { resolve(current || '08:00'); return; }
+
+    const [h, m] = String(current || '08:00').split(':').map((x) => Number(x));
+    tpState = {
+      hour: Number.isFinite(h) ? h : 8,
+      minute: Number.isFinite(m) ? m : 0,
+      resolve,
+      target,
+    };
+
+    $('#tpTitle').textContent = title || '选择时间';
+    fillWheel($('#tpHour'), 24, tpState.hour, (v) => { tpState.hour = v; });
+    fillWheel($('#tpMinute'), 60, tpState.minute, (v) => { tpState.minute = v; });
+
+    overlay.hidden = false;
+
+    // 等布局完成后再滚到目标位置，否则 scrollTop 会被还没算好的高度吃掉
+    requestAnimationFrame(() => {
+      scrollToValue($('#tpHour'), tpState.hour);
+      scrollToValue($('#tpMinute'), tpState.minute);
+    });
+  });
+}
+
+/** 生成滚轮内容：上下各留白，让第一格和最后一格能停在正中 */
+function fillWheel(el, count, selected, onChange) {
+  if (!el) return;
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    items.push(
+      '<div class="time-wheel-item' + (i === selected ? ' active' : '') +
+      '" data-value="' + i + '">' + String(i).padStart(2, '0') + '</div>'
+    );
+  }
+  el.innerHTML = '<div class="time-wheel-pad"></div>' + items.join('') + '<div class="time-wheel-pad"></div>';
+
+  /*
+   * 用滚动位置反推选中项，而不是监听点击。
+   * 手指滑动才是主交互，"滚到哪算哪"更符合滚轮的直觉。
+   */
+  let timer = null;
+  const handler = () => {
+    if (el.__ignoreScroll) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const idx = Math.round(el.scrollTop / TP_ITEM_H);
+      const clamped = Math.max(0, Math.min(count - 1, idx));
+      onChange(clamped);
+      markActive(el, clamped);
+    }, 90);
+  };
+  el.addEventListener('scroll', handler, { passive: true });
+}
+
+function markActive(el, selected) {
+  el.querySelectorAll('.time-wheel-item').forEach((item) => {
+    item.classList.toggle('active', Number(item.dataset.value) === selected);
+  });
+}
+
+function scrollToValue(el, value) {
+  if (!el) return;
+  // 标记忽略这次滚动，避免程序性滚动又被 scroll 监听当成用户操作
+  el.__ignoreScroll = true;
+  el.scrollTop = value * TP_ITEM_H;
+  markActive(el, value);
+  setTimeout(() => { el.__ignoreScroll = false; }, 120);
+}
+
+function closeTimePicker(confirmed) {
+  const overlay = $('#timePicker');
+  if (overlay) overlay.hidden = true;
+  const value = String(tpState.hour).padStart(2, '0') + ':' +
+    String(tpState.minute).padStart(2, '0');
+  const resolve = tpState.resolve;
+  tpState.resolve = null;
+  if (resolve) resolve(confirmed ? value : null);
+}
+
 /* ---------- 登录 ---------- */
 
 /**
@@ -2601,14 +2703,14 @@ async function openSettings() {
 function renderReminderSettings() {
   const notifyEl = $('#setNotifyOn');
   const calEl = $('#setCalendarOn');
-  const time = $('#setReminderTime');
-  const endEl = $('#setReminderEnd');
+  const startBtn = $('#btnPickStart');
+  const endBtn = $('#btnPickEnd');
   const ivEl = $('#setReminderInterval');
   const hint = $('#setReminderHint');
   const chHint = $('#setChannelHint');
   const previewBtn = $('#btnReminderPreview');
   const calPreviewBtn = $('#btnCalendarPreview');
-  if (!notifyEl || !time) return;
+  if (!notifyEl || !startBtn) return;
 
   const bridge = window.__MASHANGQU_NATIVE__;
   const native = (bridge && typeof bridge.getReminderConfig === 'function')
@@ -2624,13 +2726,13 @@ function renderReminderSettings() {
     ? toHHMM(native.hour, native.minute)
     : (state.settings.reminderTime || '08:00');
   const endVal = native
-    ? toHHMM(native.endHour ?? 20, native.endMinute ?? 0)
-    : (state.settings.reminderEnd || '20:00');
+    ? toHHMM(native.endHour ?? 19, native.endMinute ?? 0)
+    : (state.settings.reminderEnd || '19:00');
 
   notifyEl.checked = notifyOn;
   if (calEl) calEl.checked = calOn;
-  time.value = startVal;
-  if (endEl) endEl.value = endVal;
+  startBtn.textContent = startVal;
+  if (endBtn) endBtn.textContent = endVal;
   if (ivEl) {
     const iv = native ? (native.interval || 4) : (state.settings.reminderInterval || 4);
     ivEl.value = String(iv);
@@ -2641,8 +2743,8 @@ function renderReminderSettings() {
     if (hint) hint.textContent = '定时提醒需要安装 Android App（浏览器无法后台定时）。';
     notifyEl.disabled = true;
     if (calEl) calEl.disabled = true;
-    time.disabled = true;
-    if (endEl) endEl.disabled = true;
+    startBtn.disabled = true;
+    if (endBtn) endBtn.disabled = true;
     if (ivEl) ivEl.disabled = true;
     if (previewBtn) previewBtn.hidden = true;
     if (calPreviewBtn) calPreviewBtn.hidden = true;
@@ -2656,7 +2758,7 @@ function renderReminderSettings() {
       ? '下次提醒：' + (native && native.next ? native.next : startVal) +
         '（' + (native && native.window ? native.window : startVal + '–' + endVal) + '）' +
         (native && typeof native.count === 'number' ? '，当前待取 ' + native.count + ' 个' : '')
-      : '默认 08:00 到 20:00 每 4 小时一次（一天 4 次）。全部取完则当天不打扰。';
+      : '默认 08:00 到 19:00 每 4 小时一次（8/12/16/19，末段不足 4 小时也会补一次）。全部取完则当天不打扰。';
   }
 
   if (chHint) {
@@ -2758,10 +2860,10 @@ function saveCalendarSettings() {
 function saveReminderSettings() {
   const notifyEl = $('#setNotifyOn');
   const calEl = $('#setCalendarOn');
-  const time = $('#setReminderTime');
-  const endEl = $('#setReminderEnd');
+  const startBtn = $('#btnPickStart');
+  const endBtn = $('#btnPickEnd');
   const ivEl = $('#setReminderInterval');
-  if (!notifyEl || !time) return;
+  if (!notifyEl || !startBtn) return;
 
   const parse = (v, dh, dm) => {
     const parts = String(v || '').split(':').map((x) => Number(x));
@@ -2770,8 +2872,11 @@ function saveReminderSettings() {
       Number.isFinite(parts[1]) ? parts[1] : dm,
     ];
   };
-  const [sh, sm] = parse(time.value, 8, 0);
-  const [eh, em] = parse(endEl && endEl.value, 20, 0);
+  // 时间值从按钮文本读，不再从 input.value
+  const startVal = startBtn.textContent.trim();
+  const endVal = endBtn ? endBtn.textContent.trim() : '19:00';
+  const [sh, sm] = parse(startVal, 8, 0);
+  const [eh, em] = parse(endVal, 19, 0);
   const iv = ivEl ? Number(ivEl.value) || 4 : 4;
   const notifyOn = !!notifyEl.checked;
   const calOn = !!(calEl && calEl.checked);
@@ -2785,8 +2890,8 @@ function saveReminderSettings() {
     ...readSettings(),
     reminderNotify: notifyOn,
     reminderCalendar: calOn,
-    reminderTime: time.value,
-    reminderEnd: endEl ? endEl.value : '20:00',
+    reminderTime: startVal,
+    reminderEnd: endVal,
     reminderInterval: iv,
   });
 
@@ -2806,7 +2911,7 @@ function saveReminderSettings() {
   if (notifyOn) parts.push('App 通知');
   if (calOn) parts.push('日历');
   toast(parts.length
-    ? '已开启 ' + parts.join(' + ') + '：' + time.value + '–' + (endEl ? endEl.value : '20:00') + ' 每 ' + iv + ' 小时'
+    ? '已开启 ' + parts.join(' + ') + '：' + startVal + '–' + endVal + ' 每 ' + iv + ' 小时'
     : '已全部关闭提醒');
 
   renderReminderSettings();
@@ -3303,10 +3408,40 @@ function bindEvents() {
    * 统一提交更简单也不会错。
    */
   $('#setNotifyOn').addEventListener('change', () => saveReminderSettings());
-  $('#setReminderTime').addEventListener('change', () => saveReminderSettings());
-  // 截止时间与间隔同样即时生效：时间窗口一变，日历里的日程时刻就全错了
-  $('#setReminderEnd').addEventListener('change', () => saveReminderSettings());
   $('#setReminderInterval').addEventListener('change', () => saveReminderSettings());
+
+  // 时间用自绘滑动选择器，选完立即生效
+  $('#btnPickStart').addEventListener('click', async () => {
+    const cur = $('#btnPickStart').textContent.trim();
+    const v = await openTimePicker('开始时间', cur, 'start');
+    if (!v) return;
+    $('#btnPickStart').textContent = v;
+    saveReminderSettings();
+  });
+  $('#btnPickEnd').addEventListener('click', async () => {
+    const cur = $('#btnPickEnd').textContent.trim();
+    const v = await openTimePicker('结束时间', cur, 'end');
+    if (!v) return;
+    $('#btnPickEnd').textContent = v;
+    saveReminderSettings();
+  });
+
+  // 选择器：点「完成」确认，点遮罩取消
+  $('#tpDone').addEventListener('click', () => closeTimePicker(true));
+  $('#timePicker').addEventListener('click', (e) => {
+    // 只有点到遮罩本身才关闭，点卡片内部不关
+    if (e.target.id === 'timePicker') closeTimePicker(false);
+  });
+  // 点滚轮里的某一格，直接滚到那一格
+  $('#timePicker').addEventListener('click', (e) => {
+    const item = e.target.closest('.time-wheel-item');
+    if (!item) return;
+    const wheel = item.parentElement;
+    const v = Number(item.dataset.value);
+    scrollToValue(wheel, v);
+    if (wheel.id === 'tpHour') tpState.hour = v;
+    else tpState.minute = v;
+  });
   $('#btnReminderPreview').addEventListener('click', () => {
     const bridge = window.__MASHANGQU_NATIVE__;
     if (!bridge || typeof bridge.sendReminderPreview !== 'function') {

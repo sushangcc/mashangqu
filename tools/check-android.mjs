@@ -123,5 +123,31 @@ const missingInBridge = [...bridgeCalls].filter((m) => !exposedInJs.has(m));
 check('网页调用的桥接方法都已暴露', missingInBridge.length === 0,
   '缺失: ' + missingInBridge.join(', '));
 
+// 5. 提醒时间窗口算法一致性
+/*
+ * test/schedule.test.mjs 里用 Node 复刻了一份 triggerTimesToday 的算法
+ * 来验证「末段不足间隔也补一次」这类规则。
+ * 如果 Kotlin 那边改了而测试没跟着改，测试就会变成「验证一个不存在的东西」，
+ * 看似通过实则失效。这里核对两边的关键实现特征是否还在。
+ */
+console.log('\n[时间窗口算法一致性]');
+const schedulerKt = allKt.find((s) => s.includes('fun triggerTimesToday')) || '';
+check('Kotlin 有 triggerTimesToday', schedulerKt.length > 0);
+check('Kotlin 会补截止时刻', /end > last/.test(schedulerKt),
+  '缺少末段补一次的逻辑');
+check('Kotlin 有上限保护', /guard/.test(schedulerKt), '缺少循环上限保护');
+
+const scheduleTest = fs.readFileSync(
+  path.join(__dirname, '..', 'test', 'schedule.test.mjs'), 'utf8'
+);
+check('测试复刻也补截止时刻', /end > last/.test(scheduleTest),
+  '测试与 Kotlin 实现不一致');
+check('测试覆盖 08:00–19:00 场景', scheduleTest.includes('08:00 12:00 16:00 19:00'),
+  '缺少用户提出的核心场景');
+
+// 默认窗口应为 08:00–19:00，与设置界面文案一致
+const cacheKt = allKt.find((s) => s.includes('DEFAULT_END_HOUR')) || '';
+check('默认截止时间为 19 点', /DEFAULT_END_HOUR\s*=\s*19/.test(cacheKt), '默认截止时间不是 19');
+
 console.log('\n' + (failed === 0 ? '✅ Android 一致性检查全部通过' : `❌ 发现 ${failed} 项问题`));
 process.exit(failed === 0 ? 0 : 1);

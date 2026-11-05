@@ -58,12 +58,16 @@ console.log('  码上取 一键全量测试');
 console.log('========================================');
 
 // 0. 解析器单元测试（无需服务）
-console.log('\n【0/3】解析器单元测试 + 前端静态检查');
+console.log('\n【0/5】解析器单元测试 + 前端静态检查');
 const parserOk = await run('run-tests.mjs');
 if (!parserOk) {
   console.error('✘ 解析器测试未通过，中止后续测试');
   process.exit(1);
 }
+
+// 0.5 提醒时间窗口算法（纯函数，无需服务）
+console.log('\n【0.5/5】提醒时间窗口算法');
+const scheduleOk = await run('schedule.test.mjs');
 
 // 1. 启动空数据测试服务（stdout 忽略，避免干扰测试输出）
 const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
@@ -105,9 +109,9 @@ try {
   }
 
   console.log('\n========================================');
-  console.log(`汇总：解析器 ${parserOk ? '通过 ✔' : '失败 ✘'} | API ${apiOk ? '通过 ✔' : '失败 ✘'} | App 契约 ${contractOk ? '通过 ✔' : '失败 ✘'} | 前端 E2E ${feOk ? '通过 ✔' : '失败 ✘'} | 每日提醒 ${reminderOk ? '通过 ✔' : '失败 ✘'}`);
+  console.log(`汇总：解析器 ${parserOk ? '通过 ✔' : '失败 ✘'} | 时间窗口 ${scheduleOk ? '通过 ✔' : '失败 ✘'} | API ${apiOk ? '通过 ✔' : '失败 ✘'} | App 契约 ${contractOk ? '通过 ✔' : '失败 ✘'} | 前端 E2E ${feOk ? '通过 ✔' : '失败 ✘'} | 每日提醒 ${reminderOk ? '通过 ✔' : '失败 ✘'}`);
   console.log('========================================');
-  process.exit(apiOk && contractOk && feOk && reminderOk ? 0 : 1);
+  process.exit(apiOk && contractOk && feOk && reminderOk && scheduleOk ? 0 : 1);
 } finally {
   server.kill();
   try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch (e) { /* ignore */ }

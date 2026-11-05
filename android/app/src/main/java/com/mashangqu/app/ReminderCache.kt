@@ -40,11 +40,11 @@ object ReminderCache {
     const val DEFAULT_HOUR = 8
     const val DEFAULT_MINUTE = 0
 
-    /** 默认晚上 20:00 截止 —— 再晚就该休息了，不适合再催取件 */
-    const val DEFAULT_END_HOUR = 20
+    /** 默认晚上 19:00 截止 —— 下班到家前最后一次提醒，再晚就不打扰了 */
+    const val DEFAULT_END_HOUR = 19
     const val DEFAULT_END_MINUTE = 0
 
-    /** 默认每 4 小时一次 → 8:00 / 12:00 / 16:00 / 20:00，一天 4 次 */
+    /** 默认每 4 小时一次 → 8:00 / 12:00 / 16:00 / 19:00（末段不足 4 小时也补一次） */
     const val DEFAULT_INTERVAL_HOURS = 4
 
     /** 间隔下限，防止用户设成 0 导致死循环 */

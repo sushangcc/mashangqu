@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="./style.css?v=8">
+<link rel="stylesheet" href="./style.css?v=10">
 </head>
 <body>
 <div id="app">
@@ -125,16 +125,12 @@
     </div>
 
     <div class="profile-group glass">
-      <div class="profile-row static">
-        <span class="pr-icon">🌐</span>
-        <span class="pr-body">
-          <span class="pr-label">服务地址</span>
-          <code id="pfUrl" class="pr-value"></code>
-        </span>
-      </div>
       <button id="btnCopyUrlProfile" class="profile-row" type="button">
         <span class="pr-icon">🔗</span>
-        <span class="pr-body"><span class="pr-label">复制服务地址</span></span>
+        <span class="pr-body">
+          <span class="pr-label">复制服务地址</span>
+          <span class="pr-hint" id="pfUrl"></span>
+        </span>
         <span class="pr-arrow">›</span>
       </button>
       <button id="btnStoresManage" class="profile-row" type="button">
@@ -346,102 +342,146 @@
 <!-- 设置 -->
 <div id="sheetSettings" class="sheet-panel" hidden>
   <div class="sheet-head"><h2>设置</h2><button class="icon-btn sheet-close" data-close="sheetSettings" aria-label="关闭">✕</button></div>
-  <div class="sheet-body">
-    <div class="setting-item">
-      <div class="setting-title">服务地址（多手机互通）</div>
-      <code id="setUrl"></code>
-      <div class="row">
+  <div class="sheet-body settings-body">
+
+    <!-- ① 连接 -->
+    <section class="setting-group">
+      <h3 class="setting-group-title">连接</h3>
+
+      <div class="setting-row">
+        <div class="sr-label">
+          <span class="sr-name">服务地址</span>
+          <span class="sr-hint">多手机互通：其他手机打开此地址，输入同一口令即可同步</span>
+        </div>
+      </div>
+      <code id="setUrl" class="sr-code"></code>
+      <div class="sr-actions">
         <button id="btnCopyUrl" class="btn-outline small">复制地址</button>
         <!-- 仅 App 外壳内显示：填入/修改电脑或服务器的地址与口令 -->
         <button id="btnEditServer" class="btn-outline small" hidden>修改地址</button>
       </div>
-      <p class="muted">其他手机打开此地址，输入同一口令即可看到并同步数据。</p>
-    </div>
-    <div class="setting-item">
-      <div class="setting-title">访问口令</div>
-      <div class="setting-desc">当前口令：<b id="setToken"></b></div>
-      <p class="muted">修改口令：编辑 config.json 或删除 data/token.txt 后重启。</p>
-    </div>
-    <div class="setting-item">
-      <div class="setting-title">取件码默认有效天数</div>
-      <div class="row">
-        <input id="setExpiry" type="number" min="1" max="30" style="width:80px">
-        <button id="btnSaveSettings" class="btn-outline small">保存</button>
+
+      <div class="setting-row divided">
+        <div class="sr-label">
+          <span class="sr-name">访问口令</span>
+          <span class="sr-hint">修改口令：编辑 config.json 或删除 data/token.txt 后重启</span>
+        </div>
+        <b id="setToken" class="sr-value"></b>
       </div>
-    </div>
-    <div class="setting-item">
-      <div class="setting-title">提醒方式</div>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <label class="switch-row" style="display:flex;align-items:flex-start;gap:8px">
-          <input id="setNotifyOn" type="checkbox" style="margin-top:3px">
-          <span>
-            <b>App 通知</b>
-            <span class="muted" style="display:block;font-size:12px">
-              通知栏弹出提醒，含取件码，数据不出本机
-            </span>
-          </span>
-        </label>
-        <label class="switch-row" style="display:flex;align-items:flex-start;gap:8px">
-          <input id="setCalendarOn" type="checkbox" style="margin-top:3px">
-          <span>
-            <b>手机日历（可上超级岛）</b>
-            <span class="muted" style="display:block;font-size:12px">
-              由系统日历提醒，小米手机上能上超级岛，换其他手机也通用。
-              标题只写数量，<b>不含取件码和门店</b>
-            </span>
-          </span>
-        </label>
+    </section>
+
+    <!-- ② 取件 -->
+    <section class="setting-group">
+      <h3 class="setting-group-title">取件</h3>
+      <div class="setting-row">
+        <div class="sr-label">
+          <span class="sr-name">默认有效天数</span>
+          <span class="sr-hint">新录入的取件码默认保留几天</span>
+        </div>
+        <div class="sr-control">
+          <input id="setExpiry" type="number" min="1" max="30" class="num-input">
+          <span class="sr-unit">天</span>
+          <button id="btnSaveSettings" class="btn-outline small">保存</button>
+        </div>
       </div>
-      <p id="setChannelHint" class="muted" style="margin-top:8px">
-        两个可单独开启，也可同时开启。
-      </p>
-    </div>
-    <div class="setting-item">
-      <div class="setting-title">提醒时间</div>
-      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="muted">从</span>
-        <input id="setReminderTime" type="time" value="08:00" style="width:105px">
-        <span class="muted">到</span>
-        <input id="setReminderEnd" type="time" value="20:00" style="width:105px">
-        <span class="muted">每</span>
-        <select id="setReminderInterval" style="width:78px">
-          <option value="1">1 小时</option>
-          <option value="2">2 小时</option>
-          <option value="3">3 小时</option>
-          <option value="4" selected>4 小时</option>
-          <option value="6">6 小时</option>
-          <option value="8">8 小时</option>
-          <option value="12">12 小时</option>
-        </select>
-        <span class="muted">一次</span>
+    </section>
+
+    <!-- ③ 提醒（原生 App 专属） -->
+    <section class="setting-group">
+      <h3 class="setting-group-title">提醒</h3>
+
+      <label class="setting-row switch-row">
+        <span class="sr-label">
+          <span class="sr-name">App 通知</span>
+          <span class="sr-hint">通知栏弹出提醒，含取件码，数据不出本机</span>
+        </span>
+        <input id="setNotifyOn" type="checkbox" class="switch">
+      </label>
+
+      <label class="setting-row switch-row">
+        <span class="sr-label">
+          <span class="sr-name">手机日历（可上超级岛）</span>
+          <span class="sr-hint">由系统日历提醒，换手机也通用；标题只写数量，不含取件码和门店</span>
+        </span>
+        <input id="setCalendarOn" type="checkbox" class="switch">
+      </label>
+
+      <p id="setChannelHint" class="sr-note">两个可单独开启，也可同时开启。</p>
+
+      <div class="setting-row divided span-top">
+        <div class="sr-label">
+          <span class="sr-name">提醒时间</span>
+          <span class="sr-hint">在时间窗口内按间隔重复提醒</span>
+        </div>
       </div>
-      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+
+      <div class="time-block">
+        <div class="time-grid">
+          <div class="tg-cell">
+            <span class="tg-label">开始</span>
+            <button id="btnPickStart" class="time-pick" type="button">08:00</button>
+          </div>
+          <div class="tg-cell">
+            <span class="tg-label">结束</span>
+            <button id="btnPickEnd" class="time-pick" type="button">19:00</button>
+          </div>
+          <div class="tg-cell">
+            <span class="tg-label">间隔</span>
+            <select id="setReminderInterval">
+              <option value="1">1 小时</option>
+              <option value="2">2 小时</option>
+              <option value="3">3 小时</option>
+              <option value="4" selected>4 小时</option>
+              <option value="6">6 小时</option>
+              <option value="8">8 小时</option>
+              <option value="12">12 小时</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="sr-actions">
         <button id="btnReminderPreview" class="btn-outline small">预览 App 通知</button>
         <button id="btnCalendarPreview" class="btn-outline small">写入测试日程</button>
       </div>
-      <p id="setReminderHint" class="muted">
-        默认 08:00 到 20:00 每 4 小时一次（一天 4 次）。全部取完则当天不打扰。
-        数据存在手机本地，电脑关机也能提醒。
-      </p>
-    </div>
-    <div class="setting-item">
-      <div class="setting-title">数据备份</div>
-      <div class="row">
+
+      <p id="setReminderHint" class="sr-note">默认 08:00 到 19:00 每 4 小时一次（8/12/16/19，末段不足 4 小时也会补一次）。全部取完则当天不打扰。</p>
+    </section>
+
+    <!-- ④ 数据 -->
+    <section class="setting-group">
+      <h3 class="setting-group-title">数据</h3>
+      <div class="setting-row">
+        <div class="sr-label">
+          <span class="sr-name">备份与恢复</span>
+          <span class="sr-hint">导出/导入 JSON 备份；服务端 data/db.json 也可直接复制备份</span>
+        </div>
+      </div>
+      <div class="sr-actions">
         <button id="btnExport" class="btn-outline small">导出备份</button>
         <button id="btnImport" class="btn-outline small">导入恢复</button>
         <input id="importFile" type="file" accept=".json,application/json" hidden>
       </div>
-      <p class="muted">导出/导入 JSON 备份；服务端 data/db.json 也可直接复制备份。</p>
-    </div>
-    <div class="setting-item">
-      <div class="setting-title">自定义识别规则（AI 教学）</div>
-      <p class="muted">批量粘贴时遇到识别不了的短信，点该行"教学"按钮，系统即记住格式；此后同格式短信自动识别入库。</p>
+    </section>
+
+    <!-- ⑤ 识别规则 -->
+    <section class="setting-group">
+      <h3 class="setting-group-title">自定义识别规则</h3>
+      <p class="sr-note">批量粘贴时遇到识别不了的短信，点该行「教学」按钮，系统即记住格式；此后同格式短信自动识别入库。</p>
       <div id="rulesList" class="rules-list"></div>
-    </div>
-    <div class="setting-item">
-      <div class="setting-title">桌面小组件（原生 App）</div>
-      <p class="muted">网页版无法提供桌面小组件，需安装 android/ 目录构建的原生 App。小组件为 2×2，显示待取总数与菜鸟/多多快捷入口，每 30 分钟自动刷新，点数字可打开 App。</p>
-    </div>
+    </section>
+
+    <!-- ⑥ 关于 -->
+    <section class="setting-group">
+      <h3 class="setting-group-title">关于</h3>
+      <div class="setting-row">
+        <div class="sr-label">
+          <span class="sr-name">桌面小组件</span>
+          <span class="sr-hint">网页版不支持桌面小组件，需安装 android/ 目录构建的原生 App（2×2 显示待取数，可直达菜鸟/多多）</span>
+        </div>
+      </div>
+    </section>
+
   </div>
 </div>
 
@@ -477,6 +517,21 @@
       「只记格式」保存识别规则，不添加记录。
       「记住并添加」同时把这条存进待取列表。
     </p>
+  </div>
+</div>
+
+<!-- 滑动时间选择器：替代原生 type=time 的钟表弹窗 -->
+<div id="timePicker" class="time-picker-overlay" hidden>
+  <div class="time-picker-card">
+    <div class="time-picker-head">
+      <h3 id="tpTitle">选择时间</h3>
+      <button id="tpDone" type="button">完成</button>
+    </div>
+    <div class="time-wheels">
+      <div id="tpHour" class="time-wheel"></div>
+      <div class="time-wheel-sep">:</div>
+      <div id="tpMinute" class="time-wheel"></div>
+    </div>
   </div>
 </div>
 
