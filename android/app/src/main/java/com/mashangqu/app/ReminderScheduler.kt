@@ -205,6 +205,49 @@ object ReminderScheduler {
         }
     }
 
+    /**
+     * 是否拥有精确闹钟权限（Android 12+ 需要用户在系统设置里手动开启）。
+     *
+     * 为什么要有这个判断并暴露给界面：
+     *   没有精确权限时闹钟会退化成「不精确」，系统可能把提醒推迟几十分钟，
+     *   甚至因为省电策略而大幅延后 —— 用户看到的就是「有时候不提醒」。
+     *   之前这里只在内部静默降级，界面上完全看不出问题，
+     *   用户根本不知道去开这个开关。必须显式暴露并给出跳转入口。
+     */
+    fun hasExactPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return am.canScheduleExactAlarms()
+    }
+
+    /**
+     * 跳转到系统的「闹钟和提醒」授权页。
+     *
+     * 这个权限不能用 requestPermissions 申请（它不是普通运行时权限），
+     * 只能引导用户去系统设置里手动打开。
+     */
+    fun openExactAlarmSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        try {
+            val i = Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = android.net.Uri.parse("package:" + context.packageName)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(i)
+        } catch (e: Exception) {
+            // 部分 ROM 没有这个页面，退回到应用详情页
+            try {
+                val i = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = android.net.Uri.parse("package:" + context.packageName)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(i)
+            } catch (e2: Exception) {
+                android.util.Log.w("MSQ_REMINDER", "无法打开精确闹钟设置: ${e2.message}")
+            }
+        }
+    }
+
     /** 供设置界面显示用：「今天 12:00」「明天 08:00」 */
     fun describeNext(context: Context): String {
         if (!ReminderCache.hasAnyChannel(context)) return "已关闭"

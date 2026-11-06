@@ -43,6 +43,9 @@ object CalendarReminder {
     /** 事件时长：日历事件必须有起止时间，15 分钟足够显示且不占满日程表 */
     private const val EVENT_DURATION_MS = 15 * 60 * 1000L
 
+    /** 备注里最多列几条取件码，太多会让事件详情过长 */
+    private const val MAX_DESC_ITEMS = 8
+
     /**
      * 日历写权限等级：500 = 贡献者（可增删自己创建的事件）。
      * 对应 CalendarContract.CalendarColumns.CAL_ACCESS_CONTRIBUTOR，
@@ -62,6 +65,68 @@ object CalendarReminder {
     fun buildEventTitle(count: Int): String? {
         if (count <= 0) return null
         return "$TITLE_PREFIX $count 个快递待取"
+    }
+
+    /**
+     * 事件备注里的取件信息（纯函数，便于测试）。
+     *
+     * 为什么写进备注而不是标题：
+     *   标题要保持短，才能在日历/超级岛上一眼看清「有几件」；
+     *   具体取件码放进 DESCRIPTION（备注），点开事件就能看到。
+     *
+     * 隐私说明：
+     *   这会把取件码写进日历，随日历账号云同步。
+     *   这是用户明确要求的（「日历提醒加上取件信息，应该是能写在备注里的」），
+     *   与「标题不含取件码」并不矛盾 —— 标题会被通知栏/超级岛直接展示，
+     *   备注只有主动点开事件才看得到，暴露面小得多。
+     */
+    fun buildEventDescription(items: List<ReminderItem>): String {
+        if (items.isEmpty()) return "打开「码上取」查看取件码"
+
+        val sb = StringBuilder()
+        for (it in items.take(MAX_DESC_ITEMS)) {
+            sb.append("· ")
+            sb.append(it.store.ifBlank { "未指定门店" })
+            sb.append(" ")
+            sb.append(it.code)
+            sb.append("\n")
+        }
+        if (items.size > MAX_DESC_ITEMS) {
+            sb.append("…另有 ").append(items.size - MAX_DESC_ITEMS).append(" 个\n")
+        }
+        sb.append("\n打开「码上取」可复制取件码")
+        return sb.toString()
+    }
+
+    /**
+     * 事件地点字段（纯函数，便于测试）。
+     *
+     * 这个字段决定了超级岛展开后第二行显示什么。
+     * 格式按用户要求写成「门店：取件码」——
+     * 一眼能看出「去哪取、取什么」，不用点开备注。
+     *
+     * 空间有限（实测一行约 12 到 14 个字），所以：
+     *   1-2 条 → 全部列出，如「菜鸟驿站：3333、邮政：2222」
+     *   3 条以上 → 只列前两条，补「等 N 个」
+     *
+     * 隐私提示：LOCATION 会随日历账号云同步，
+     * 与 DESCRIPTION 暴露面相同。用户已知悉并要求显示取件码。
+     */
+    fun buildEventLocation(items: List<ReminderItem>): String {
+        if (items.isEmpty()) return ""
+
+        val entries = items.mapNotNull { item ->
+            val code = item.code
+            if (code.isBlank()) return@mapNotNull null
+            val store = item.store.ifBlank { "未指定门店" }
+            "$store：$code"
+        }
+        if (entries.isEmpty()) return ""
+
+        return when {
+            entries.size <= 2 -> entries.joinToString("、")
+            else -> entries.take(2).joinToString("、") + " 等 ${entries.size} 个"
+        }
     }
 
     /**
@@ -116,9 +181,9 @@ object CalendarReminder {
      * 逐条比对要处理增删改三种情况，容易残留旧时间点；
      * 整批替换逻辑简单且绝不会留下脏数据。
      *
-     * @param count 待取件数；<= 0 时只删除不创建（都取完了就别再提醒）
+     * @param items 待取清单；为空时只删除不创建（都取完了就别再提醒）
      */
-    fun syncAll(context: Context, count: Int): Boolean {
+    fun syncAll(context: Context, items: List<ReminderItem>): Boolean {
         if (!hasWritePermission(context) || !hasReadPermission(context)) return false
 
         val calId = pickWritableCalendar(context)
@@ -131,11 +196,13 @@ object CalendarReminder {
             // 先清空今天及以后的本 App 事件，避免配置变更后残留旧时间点
             deleteFrom(context, todayStart())
 
-            val title = buildEventTitle(count)
+            val title = buildEventTitle(items.size)
             if (title != null) {
+                val desc = buildEventDescription(items)
+                val loc = buildEventLocation(items)
                 val times = collectTimes(context)
                 for (t in times) {
-                    insertEvent(context, calId, title, t)
+                    insertEvent(context, calId, title, desc, t, loc)
                 }
             }
             pruneOld(context)
@@ -168,17 +235,42 @@ object CalendarReminder {
         return today + tomorrow
     }
 
-    private fun insertEvent(context: Context, calId: Long, title: String, start: Long) {
+    private fun insertEvent(
+        context: Context,
+        calId: Long,
+        title: String,
+        desc: String,
+        start: Long,
+        location: String = ""
+    ) {
         try {
             val values = ContentValues().apply {
                 put(Events.CALENDAR_ID, calId)
                 put(Events.TITLE, title)
-                put(Events.DESCRIPTION, "打开「码上取」查看取件码")
+                put(Events.DESCRIPTION, desc)
                 put(Events.DTSTART, start)
                 put(Events.DTEND, start + EVENT_DURATION_MS)
                 put(Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
                 put(Events.HAS_ALARM, 1)
+
+                /*
+                 * LOCATION 必须写。
+                 *
+                 * 对照用户导入的 ICS 课程表（28 个事件全部有 LOCATION），
+                 * 它们在超级岛上点展开能看到备注；我们的事件看不到。
+                 * 差别就在这个字段 —— 超级岛展开后显示的正是「地点」位置。
+                 * 空着的话系统没有内容可展示，看起来就像"备注丢了"。
+                 */
+                if (location.isNotBlank()) {
+                    put(Events.EVENT_LOCATION, location)
+                }
             }
+            /*
+             * 关于 UTC 时间戳（dtstart_utc / dtend_utc）：
+             * 这两个字段不在 CalendarContract.Events 的公开 API 里，
+             * 也无需手工写 —— 日历 Provider 会依据 DTSTART 与
+             * EVENT_TIMEZONE 自行算出 UTC 值。
+             */
             val uri = context.contentResolver.insert(Events.CONTENT_URI, values) ?: return
             addReminder(context, ContentUris.parseId(uri))
         } catch (e: Exception) {
@@ -243,29 +335,36 @@ object CalendarReminder {
     }.timeInMillis
 
     /**
-     * 写一条「2 分钟后」的测试日程，供用户当场验证是否会上超级岛。
+     * 写一条「2 分钟后」的测试日程，供用户当场验证效果。
      *
      * 正式提醒要等到窗口内的时刻才触发，用户没法立刻判断功能是否生效，
      * 会以为"坏了"，所以单独提供一个即时可验的入口。
+     *
+     * 备注里带真实取件信息，这样一次测试就能同时确认
+     * 「是否上超级岛」和「备注里有没有取件码」两件事。
      */
     fun writePreviewEvent(context: Context): Boolean {
         if (!hasWritePermission(context) || !hasReadPermission(context)) return false
         val calId = pickWritableCalendar(context) ?: return false
 
+        val items = ReminderCache.items(context)
         val start = System.currentTimeMillis() + 2 * 60 * 1000L
+        val desc = if (items.isEmpty()) {
+            "这是一条测试日程。当前没有待取快递，正式提醒会显示取件码。"
+        } else {
+            "【测试】" + buildEventDescription(items)
+        }
+
+        /*
+         * 走 insertEvent 而不是自己拼字段：
+         * 测试日程是用户判断「功能好不好使」的唯一入口，
+         * 它必须和正式提醒写入完全一样的字段（含 LOCATION、UTC 时间），
+         * 否则会出现「测试时能看到备注、正式提醒看不到」的假象。
+         */
         return try {
-            val values = ContentValues().apply {
-                put(Events.CALENDAR_ID, calId)
-                put(Events.TITLE, "$TITLE_PREFIX 测试提醒")
-                put(Events.DESCRIPTION, "这是一条测试日程，用于确认能否在超级岛上显示")
-                put(Events.DTSTART, start)
-                put(Events.DTEND, start + EVENT_DURATION_MS)
-                put(Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
-                put(Events.HAS_ALARM, 1)
-            }
-            val uri = context.contentResolver.insert(Events.CONTENT_URI, values)
-            if (uri != null) addReminder(context, ContentUris.parseId(uri))
-            uri != null
+            insertEvent(context, calId, "$TITLE_PREFIX 测试提醒", desc, start,
+                buildEventLocation(items))
+            true
         } catch (e: Exception) {
             android.util.Log.w("MSQ_CALENDAR", "写测试事件失败: ${e.message}")
             false

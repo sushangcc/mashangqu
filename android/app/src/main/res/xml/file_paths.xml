@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 可对外暴露的目录。
+  只开 cache/update 一个子目录：下载的安装包放在这里，
+  系统安装器通过这些 URI 读取 APK，其他私有文件不暴露。
+-->
+<paths>
+    <cache-path name="update" path="update/" />
+</paths>

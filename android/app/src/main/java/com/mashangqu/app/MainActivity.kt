@@ -48,6 +48,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var webView: WebView
+    private var downloading = false
+    private var pendingInstallAfterPermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,6 +64,8 @@ class MainActivity : AppCompatActivity() {
         runDeepLinkDiagnostics()
         // 监听网络变化，地址该切换时立刻换
         watchNetworkChange()
+        // 启动时静默看一眼有没有新版本：只在设置里标记，不弹窗打扰
+        checkForUpdate(manual = false)
     }
 
     /**
@@ -217,6 +221,16 @@ class MainActivity : AppCompatActivity() {
         fun openSettings() {
             runOnUiThread { showSettingsDialog() }
         }
+
+        /** 网页「设置 → 检查更新」 */
+        @android.webkit.JavascriptInterface
+        fun checkUpdate() {
+            runOnUiThread { checkForUpdate(manual = true) }
+        }
+
+        /** 后台检查到的新版本（JSON 字符串；没有则为空串） */
+        @android.webkit.JavascriptInterface
+        fun getUpdateInfo(): String = prefs.getString("pending_update", "") ?: ""
 
         /**
          * 网页告知当前实际主题（深色 true / 浅色 false），
@@ -427,6 +441,51 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        /**
+         * 读取剪贴板文本。
+         *
+         * 为什么走原生而不是 navigator.clipboard：
+         *   WebView 里 readText() 需要用户手势，而「回到 App 自动检测」
+         *   没有手势，会被直接拒绝。原生 ClipData 没有这个限制。
+         *
+         * 隐私：只在用户开启「自动识别剪贴板」后才会被调用，
+         * 内容仅用于本地解析，不发往任何服务器。
+         *
+         * @return 剪贴板文本；没有内容、读不到或内容过长时返回空字符串
+         */
+        @android.webkit.JavascriptInterface
+        fun readClipboard(): String {
+            return try {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                val clip = cm.primaryClip ?: return ""
+                if (clip.itemCount == 0) return ""
+
+                val sb = StringBuilder()
+                for (i in 0 until clip.itemCount) {
+                    val item = clip.getItemAt(i)
+                    /*
+                     * 用 this@MainActivity 而不是 this：
+                     * 这里是 inner class，直接写 this 指向 NativeBridge 自身，
+                     * 而 coerceToText 要的是 Context。
+                     */
+                    val text = item?.coerceToText(this@MainActivity)?.toString() ?: ""
+                    if (text.isNotBlank()) {
+                        if (sb.isNotEmpty()) sb.append('\n')
+                        sb.append(text)
+                    }
+                }
+                /*
+                 * 太长的内容直接放弃：正常短信几百字，
+                 * 超过 4000 字多半是复制了文档，解析没有意义。
+                 */
+                if (sb.length > 4000) "" else sb.toString()
+            } catch (e: Exception) {
+                android.util.Log.w("MSQ_CLIP", "读剪贴板失败: ${e.message}")
+                ""
+            }
+        }
+
         /** 尝试启动某个包，成功返回 true */
         private fun launchPackage(pkg: String): Boolean {
             return try {
@@ -523,7 +582,7 @@ class MainActivity : AppCompatActivity() {
 
             runOnUiThread {
                 val ok = try {
-                    CalendarReminder.syncAll(ctx, items.size)
+                    CalendarReminder.syncAll(ctx, items)
                 } catch (e: Exception) {
                     android.util.Log.w("MSQ_CALENDAR", "自动同步日历失败: ${e.message}")
                     false
@@ -579,7 +638,7 @@ class MainActivity : AppCompatActivity() {
                 // 关掉日历时清空本 App 的日程，避免留下不再维护的垃圾事件
                 runOnUiThread {
                     try {
-                        CalendarReminder.syncAll(ctx, 0)
+                        CalendarReminder.syncAll(ctx, emptyList())
                     } catch (e: Exception) {
                         android.util.Log.w("MSQ_CALENDAR", "清除日历事件失败: ${e.message}")
                     }
@@ -621,7 +680,7 @@ class MainActivity : AppCompatActivity() {
             val sig = buildCalSignature(ctx, items.size)
             runOnUiThread {
                 val ok = try {
-                    CalendarReminder.syncAll(ctx, items.size)
+                    CalendarReminder.syncAll(ctx, items)
                 } catch (e: Exception) {
                     android.util.Log.w("MSQ_CALENDAR", "同步日历失败: ${e.message}")
                     false
@@ -647,7 +706,27 @@ class MainActivity : AppCompatActivity() {
                 .put("count", ReminderCache.items(ctx).size)
                 .put("canCalendar", CalendarReminder.hasWritePermission(ctx) &&
                     CalendarReminder.hasReadPermission(ctx))
+                .put("canExact", ReminderScheduler.hasExactPermission(ctx))
                 .toString()
+        }
+
+        /**
+         * 跳到系统的「闹钟和提醒」授权页。
+         *
+         * 精确闹钟不是普通运行时权限，没法用 requestPermissions 申请，
+         * 只能引导用户去系统设置里手动开。没有它闹钟会被系统推迟几十分钟
+         * 甚至更久，表现就是「有时候不提醒」—— 用户完全看不出原因。
+         */
+        @android.webkit.JavascriptInterface
+        fun openExactAlarmSettings() {
+            val ctx = this@MainActivity
+            runOnUiThread {
+                try {
+                    ReminderScheduler.openExactAlarmSettings(ctx)
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_REMINDER", "打开设置失败: ${e.message}")
+                }
+            }
         }
 
         /** 立即发一条预览通知，让用户当场确认「提醒长这样、能弹出来」 */
@@ -762,6 +841,32 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         webView.onResume()
+        // 从「允许安装未知应用」页面回来时，自动接着下载
+        if (pendingInstallAfterPermission && UpdateChecker.canInstall(this)) {
+            pendingInstallAfterPermission = false
+            val raw = prefs.getString("pending_update", "") ?: ""
+            if (raw.isNotBlank()) {
+                try {
+                    startUpdateDownload(AppUpdate.fromJson(org.json.JSONObject(raw)))
+                } catch (e: Exception) {
+                    android.util.Log.w("MSQ_UPDATE", "待更新清单损坏: ${e.message}")
+                }
+            }
+        }
+        /*
+         * 通知网页「回到前台了」。
+         *
+         * 网页那边的 visibilitychange 在 WebView 里并不可靠：
+         * 从微信复制短信再切回来，页面可能从未被真正判定为 hidden，
+         * 事件不触发，剪贴板检查也就不执行。
+         * 这里给一个明确的信号，两条路都覆盖。
+         */
+        webView.postDelayed({
+            webView.evaluateJavascript(
+                "try{ if (typeof window.__MSQ_ON_RESUME__==='function') window.__MSQ_ON_RESUME__(); }catch(e){}",
+                null
+            )
+        }, 300)
     }
 
     override fun onPause() {
@@ -953,11 +1058,25 @@ class MainActivity : AppCompatActivity() {
                   try { return JSON.parse(MashangquNative.getReminderConfig()); }
                   catch (e) { return null; }
                 },
+                openExactAlarmSettings: function(){
+                  MashangquNative.openExactAlarmSettings();
+                },
+                checkUpdate: function(){ MashangquNative.checkUpdate(); },
+                getUpdateInfo: function(){ return MashangquNative.getUpdateInfo(); },
                 sendReminderPreview: function(){
                   MashangquNative.sendReminderPreview();
                 },
                 writeCalendarPreview: function(){
                   MashangquNative.writeCalendarPreview();
+                },
+                /*
+                 * 读取剪贴板。前端据此判断「剪贴板识别」是否可用：
+                 * 拿不到这个方法就把设置项隐藏起来。
+                 * 漏了这一行会导致整个功能在界面里消失。
+                 */
+                readClipboard: function(){
+                  try { return MashangquNative.readClipboard(); }
+                  catch (e) { return ''; }
                 },
                 isNative: true
               };
@@ -1140,6 +1259,20 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(deepTestBtn)
 
+        /*
+         * 检查更新：启动时会静默查一次，发现新版就把版本号写在这行文字上，
+         * 用户点进来就知道该更新了。
+         */
+        var dialogRef: AlertDialog? = null
+        val updateBtn = Button(this).apply {
+            text = updateButtonText()
+            setOnClickListener {
+                dialogRef?.dismiss()
+                checkForUpdate(manual = true)
+            }
+        }
+        root.addView(updateBtn)
+
         val dialog = AlertDialog.Builder(this)
             .setTitle("设置")
             .setView(root)
@@ -1147,6 +1280,7 @@ class MainActivity : AppCompatActivity() {
             .setNeutralButton("短信权限") { _, _ -> requestPermissions() }
             .setNegativeButton("取消", null)
             .create()
+        dialogRef = dialog
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -1164,6 +1298,128 @@ class MainActivity : AppCompatActivity() {
         }
         dialog.show()
     }
+
+    // ================= App 内更新 =================
+
+    /** 设置按钮上的文字：发现新版时带出版本号 */
+    private fun updateButtonText(): String {
+        val raw = prefs.getString("pending_update", "") ?: ""
+        if (raw.isBlank()) return "检查更新"
+        return try {
+            "检查更新（新版本 " + AppUpdate.fromJson(org.json.JSONObject(raw)).versionName + "）"
+        } catch (e: Exception) {
+            "检查更新"
+        }
+    }
+
+    /**
+     * 查最新版本。
+     *
+     * manual=false 是启动时的静默检查：只把结果存起来给设置页显示，
+     * 不弹任何窗，避免每次打开 App 都被打断。
+     */
+    private fun checkForUpdate(manual: Boolean) {
+        val base = Prefs.activeUrl(this)
+        if (base.isBlank()) {
+            if (manual) toast("请先配置服务地址")
+            return
+        }
+        if (manual) toast("正在检查更新…")
+
+        Thread {
+            try {
+                val update = UpdateChecker.check(this, base)
+                runOnUiThread {
+                    if (update == null) {
+                        prefs.edit().remove("pending_update").apply()
+                        if (manual) {
+                            AlertDialog.Builder(this)
+                                .setTitle("检查更新")
+                                .setMessage("已是最新版本 " + UpdateChecker.currentVersionName(this))
+                                .setPositiveButton("知道了", null)
+                                .show()
+                        }
+                    } else {
+                        prefs.edit().putString("pending_update", update.toJson().toString()).apply()
+                        if (manual) showUpdateDialog(update)
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MSQ_UPDATE", "检查更新失败: ${e.message}")
+                if (manual) runOnUiThread { toast("检查失败：${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun showUpdateDialog(update: AppUpdate) {
+        val msg = buildString {
+            append("当前版本 ").append(UpdateChecker.currentVersionName(this@MainActivity)).append("\n")
+            append("最新版本 ").append(update.versionName)
+            if (update.size > 0) append("（").append(formatSize(update.size)).append("）")
+            if (update.note.isNotBlank()) append("\n\n").append(update.note)
+            append("\n\n安装会覆盖当前版本；数据存在服务器上，不会丢失。")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("发现新版本")
+            .setMessage(msg)
+            .setPositiveButton("立即更新") { _, _ -> startUpdateDownload(update) }
+            .setNegativeButton("以后再说", null)
+            .show()
+    }
+
+    private fun startUpdateDownload(update: AppUpdate) {
+        /*
+         * Android 8+ 首次安装前必须由用户允许「安装未知应用」。
+         * 这里先引导去开，返回时（onResume）再自动继续，不用用户重新点一遍。
+         */
+        if (!UpdateChecker.canInstall(this)) {
+            pendingInstallAfterPermission = true
+            AlertDialog.Builder(this)
+                .setTitle("需要允许安装应用")
+                .setMessage("安卓要求手动允许一次：在接下来打开的页面里开启「允许安装未知应用」，返回后会继续下载。")
+                .setPositiveButton("去开启") { _, _ -> UpdateChecker.openInstallPermission(this) }
+                .setNegativeButton("取消") { _, _ -> pendingInstallAfterPermission = false }
+                .show()
+            return
+        }
+        if (downloading) return
+        downloading = true
+
+        val progress = AlertDialog.Builder(this)
+            .setTitle("正在下载更新")
+            .setMessage("0%")
+            .setCancelable(false)
+            .create()
+        progress.show()
+
+        Thread {
+            try {
+                val apk = UpdateChecker.download(this, update) { percent ->
+                    runOnUiThread { progress.setMessage("$percent%") }
+                }
+                runOnUiThread {
+                    downloading = false
+                    progress.dismiss()
+                    prefs.edit().remove("pending_update").apply()
+                    UpdateChecker.install(this, apk)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MSQ_UPDATE", "下载更新失败: ${e.message}")
+                runOnUiThread {
+                    downloading = false
+                    progress.dismiss()
+                    toast("更新失败：${e.message}")
+                }
+            }
+        }.start()
+    }
+
+    private fun formatSize(bytes: Long): String =
+        if (bytes >= 1024 * 1024) {
+            String.format(java.util.Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+        } else {
+            String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+        }
 
     // ================= 权限 =================
 

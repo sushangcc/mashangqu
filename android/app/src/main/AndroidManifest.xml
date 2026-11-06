@@ -3,6 +3,12 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!--
+        App 内更新：下载安装包后调起系统安装器。
+        Android 8+ 上这个权限只是「允许申请」，用户还需在系统设置里
+        为码上取打开「安装未知应用」，代码里会引导。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!--
         读取网络状态。
         用于监听网络变化（WiFi 切换、VPN 建立），
         并判断当前是否在家里的局域网网段 —— 决定用内网还是 Tailscale 地址。
@@ -164,6 +170,21 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!--
+            把下载到 cache/update 的安装包以 content:// 形式交给系统安装器。
+            直接传 file:// 在 Android 7+ 会触发 FileUriExposedException，
+            且安装器没有权限读取应用私有目录，必须经 FileProvider 授权。
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

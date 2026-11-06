@@ -91,6 +91,7 @@ const bridgeLog = {
   configs: [],
   previews: 0,
   calendarPreviews: 0,
+  exactAlarmOpened: 0,
 };
 
 function createAppDom() {
@@ -127,6 +128,7 @@ function createAppDom() {
         endHour: 20,
         endMinute: 0,
         interval: 4,
+        canExact: true,
       };
       window.__MASHANGQU_NATIVE__ = {
         isNative: true,
@@ -152,11 +154,16 @@ function createAppDom() {
               ' 每 ' + nativeState.interval + ' 小时',
             count: 0,
             canCalendar: true,
+            // 精确闹钟权限，跟随 nativeState 便于测试切换
+            canExact: nativeState.canExact !== false,
           };
         },
+        openExactAlarmSettings() { bridgeLog.exactAlarmOpened += 1; },
         sendReminderPreview() { bridgeLog.previews += 1; },
         writeCalendarPreview() { bridgeLog.calendarPreviews += 1; },
       };
+      // 测试专用：切换原生报告的精确闹钟权限状态
+      window.__MSQ_TEST_SET_CAN_EXACT__ = (v) => { nativeState.canExact = !!v; };
 
       window.document.execCommand = () => true;
       window.addEventListener('error', (e) => errors.push(String(e.message || e.error)));
@@ -298,6 +305,43 @@ if (calBtn) {
   await sleep(120);
   check('点日历测试按钮调用了原生', bridgeLog.calendarPreviews > before,
     '调用次数 ' + bridgeLog.calendarPreviews);
+}
+
+// ---------- 3.6 精确闹钟权限提示 ----------
+/*
+ * 这是「有时候不提醒」的根因之一：
+ * 缺精确闹钟权限时闹钟会被系统推迟几十分钟甚至更久，
+ * 而代码原先只是静默降级，界面上完全看不出来，用户不知道要去开。
+ * 修复后：缺权限时设置页必须出现提示行和跳转按钮。
+ */
+console.log('\n[精确闹钟权限]');
+
+const exactRow = $('#exactAlarmRow');
+check('设置页存在精确闹钟提示行', !!exactRow);
+
+if (exactRow) {
+  // 模拟原生报告「没有精确闹钟权限」—— 通过桥接的真实返回值切换，
+  // 而不是改测试自己的日志对象，否则测的就不是页面实际读到的数据
+  window.__MSQ_TEST_SET_CAN_EXACT__(false);
+  window.renderReminderSettings?.();
+  await sleep(80);
+  check('缺权限时提示行可见', exactRow.hidden === false, 'hidden=' + exactRow.hidden);
+
+  const btnExact = $('#btnExactAlarm');
+  check('提示行有跳转按钮', !!btnExact);
+  if (btnExact) {
+    const before = bridgeLog.exactAlarmOpened;
+    btnExact.click();
+    await sleep(80);
+    check('点跳转调用了原生', bridgeLog.exactAlarmOpened > before,
+      '调用次数 ' + bridgeLog.exactAlarmOpened);
+  }
+
+  // 有权限时应隐藏，避免无谓打扰
+  window.__MSQ_TEST_SET_CAN_EXACT__(true);
+  window.renderReminderSettings?.();
+  await sleep(80);
+  check('有权限时提示行隐藏', exactRow.hidden === true, 'hidden=' + exactRow.hidden);
 }
 
 // ---------- 4. 无桥接时降级 ----------

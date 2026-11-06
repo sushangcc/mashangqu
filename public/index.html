@@ -384,6 +384,27 @@
           <button id="btnSaveSettings" class="btn-outline small">保存</button>
         </div>
       </div>
+
+      <!--
+        剪贴板自动识别。
+        只在 App 外壳里有效：浏览器读剪贴板需要用户手势与授权，
+        做不到「回到页面自动检测」。
+      -->
+      <label class="setting-row switch-row" id="clipboardRow">
+        <div class="sr-label">
+          <span class="sr-name">自动识别剪贴板</span>
+          <span class="sr-hint">回到 App 时检查剪贴板，识别到取件码会提示你添加；内容只在本机解析，不上传</span>
+        </div>
+        <div class="sr-control">
+          <input id="setClipboardOn" type="checkbox">
+        </div>
+      </label>
+
+      <div class="sr-actions">
+        <button id="btnClipboardCheck" class="btn-outline small">从剪贴板读取</button>
+      </div>
+
+      <p class="sr-note">同一段内容只会提示一次；已添加过的取件码不会重复提示。</p>
     </section>
 
     <!-- ③ 提醒（原生 App 专属） -->
@@ -407,6 +428,15 @@
       </label>
 
       <p id="setChannelHint" class="sr-note">两个可单独开启，也可同时开启。</p>
+
+      <!-- 精确闹钟权限：没它时系统会推迟提醒，表现就是"有时候不提醒" -->
+      <div id="exactAlarmRow" class="setting-row divided" hidden>
+        <div class="sr-label">
+          <span class="sr-name">允许精确闹钟</span>
+          <span class="sr-hint">未开启时系统会推迟提醒，可能晚几十分钟甚至更久</span>
+        </div>
+        <button id="btnExactAlarm" class="btn-outline small">去开启</button>
+      </div>
 
       <div class="setting-row divided span-top">
         <div class="sr-label">
@@ -479,6 +509,15 @@
           <span class="sr-name">桌面小组件</span>
           <span class="sr-hint">网页版不支持桌面小组件，需安装 android/ 目录构建的原生 App（2×2 显示待取数，可直达菜鸟/多多）</span>
         </div>
+      </div>
+
+      <!-- 仅 App 外壳内显示：从自己的服务器下载新版本 -->
+      <div id="updateRow" class="setting-row divided" hidden>
+        <div class="sr-label">
+          <span class="sr-name">检查更新</span>
+          <span class="sr-hint" id="updateHint">从自己的服务器获取新版本安装包</span>
+        </div>
+        <button id="btnCheckUpdate" class="btn-outline small">检查</button>
       </div>
     </section>
 

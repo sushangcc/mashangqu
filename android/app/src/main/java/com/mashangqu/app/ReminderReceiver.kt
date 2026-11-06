@@ -39,20 +39,38 @@ class ReminderReceiver : BroadcastReceiver() {
                 val items = ReminderCache.items(context)
 
                 /*
-                 * 双通道提醒，各自独立开关、互不影响：
-                 *   1. 写系统日历 —— 走系统日历 App 提醒，可上超级岛、跨机型
-                 *   2. 本地通知   —— 不依赖日历权限，日历不可用时仍能提醒
-                 * 任何一个通道失败都不影响另一个。
+                 * 闹钟触发的这一刻，**不要**重建日历事件。
+                 *
+                 * syncAll 的策略是「先删今天及以后的全部事件，再整批重建」，
+                 * 而重建时只写「还没到的时刻」（collectTimes 里的 it > now）。
+                 * 于是刚触发的那条事件被删掉后不会再建回来 ——
+                 * 表现就是「日历里原本有个待提醒，到点后消失了」。
+                 *
+                 * 日历提醒本来就该由系统日历 App 负责：
+                 *   事件早在 syncCalendarNow（设置变更时）就写好了，
+                 *   到点由日历 App 自己弹提醒，与本 Receiver 无关。
+                 * 所以这里只发本地通知，不碰日历。
                  */
-                if (ReminderCache.isCalendarEnabled(context)) {
-                    CalendarReminder.syncAll(context, items.size)
+                if (items.isEmpty()) {
+                    /*
+                     * 全部取完了：日历里残留的事件要清掉，
+                     * 否则会继续提醒「去取快递」而其实没得取了。
+                     * 这个删除是必要的，且此时没有"刚触发的事件"要保护。
+                     */
+                    if (ReminderCache.isCalendarEnabled(context)) {
+                        CalendarReminder.syncAll(context, emptyList())
+                    }
+                    return
                 }
 
-                // 全部取完就不打扰 —— 提醒的意义是「催你去取」，没得取就别弹
-                if (items.isEmpty()) return
                 if (ReminderCache.isNotifyEnabled(context)) {
                     push(context, buildSummary(items, System.currentTimeMillis()))
                 }
+                /*
+                 * 注意：这里不调用 CalendarReminder.syncAll。
+                 * items 非空时日历事件已经存在（设置时写入），
+                 * 重建只会破坏正在触发的提醒。
+                 */
             }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIME_CHANGED,
@@ -61,7 +79,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 ReminderScheduler.scheduleNext(context)
                 // 日历事件也要跟着新时间重写，否则仍会在旧时刻提醒
                 if (ReminderCache.isCalendarEnabled(context)) {
-                    CalendarReminder.syncAll(context, ReminderCache.items(context).size)
+                    CalendarReminder.syncAll(context, ReminderCache.items(context))
                 }
             }
         }
@@ -137,6 +155,18 @@ class ReminderReceiver : BroadcastReceiver() {
                 .build()
 
             try {
+                /*
+                 * 先撤掉旧通知，再发新的。
+                 *
+                 * 为什么必须这样：
+                 *   同一个 ID 调 notify() 时，若旧通知还在通知栏里，
+                 *   系统只会「静默更新」它，不会再弹一次横幅。
+                 *   用户没点掉上一条提醒，下一次就表现为「没提醒」——
+                 *   这正是「有时候不提醒」的直接原因。
+                 *   先 cancel 再 notify，等于每次都当作新通知，必然重新弹出。
+                 *   用固定 ID 而不是递增 ID，是为了不在通知栏堆一长串。
+                 */
+                nm.cancel(NOTIFICATION_ID)
                 nm.notify(NOTIFICATION_ID, notification)
             } catch (e: Exception) {
                 // 通知权限被用户关闭时静默，不能因此崩溃

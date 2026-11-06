@@ -846,8 +846,12 @@ html[data-theme="dark"] .app-header::before {
   overflow: hidden;
   touch-action: pan-y;            /* 横向手势交给滑动已取，纵向保持滚动 */
 
-  /* 快递公司主题色（默认中性灰，见 .b-default） */
-  --brand: #8b98a8;
+  /*
+   * 快递公司主题色。
+   * 默认值 transparent：没被 .b-xx 类命中时不产生任何色晕，
+   * 与 b-default 表现一致，避免漏加类时冒出灰色。
+   */
+  --brand: transparent;
 
   /* 左上角一小团品牌色晕染 + 白玻璃底 */
   background:
@@ -922,7 +926,17 @@ html[data-theme="dark"] .app-header::before {
 .b-fc  { --brand: #00a0e9; } /* 丰巢 青蓝 */
 .b-dd  { --brand: #e02e24; } /* 多多买菜 红 */
 .b-mt  { --brand: #ffc300; } /* 美团优选 黄 */
-/* 未指定快递公司：中性灰标签 */
+
+/*
+ * 无快递公司：整张卡不带任何主题色。
+ * 覆写卡片背景为纯白玻璃（去掉左上角色晕），标签也无品牌色。
+ */
+.card.b-default {
+  background: rgba(255, 255, 255, .34);
+}
+.card.b-default .carrier-badge {
+  background: var(--muted);
+}
 
 /* ===== 深色主题下的卡片 ===== */
 html[data-theme="dark"] .card {
@@ -943,6 +957,10 @@ html[data-theme="dark"] .card::before {
   background: rgba(20, 26, 34, .34);
   -webkit-backdrop-filter: blur(20px) saturate(150%);
   backdrop-filter: blur(20px) saturate(150%);
+}
+/* 深色下「无快递公司」同样不带色晕 */
+html[data-theme="dark"] .card.b-default {
+  background: rgba(255, 255, 255, .06);
 }
 html[data-theme="dark"] .card::after {
   background: radial-gradient(ellipse 130% 60% at 50% -18%,
@@ -2237,6 +2255,10 @@ html[data-theme="dark"] .bottom-nav::after {
     background: rgba(20, 26, 34, .34);
     -webkit-backdrop-filter: blur(20px) saturate(150%);
     backdrop-filter: blur(20px) saturate(150%);
+  }
+  /* 「无快递公司」不带色晕 */
+  html:not([data-theme="light"]) .card.b-default {
+    background: rgba(255, 255, 255, .06);
   }
   html:not([data-theme="light"]) .card::after {
     background: radial-gradient(ellipse 130% 60% at 50% -18%,

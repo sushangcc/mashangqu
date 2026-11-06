@@ -186,6 +186,7 @@ Windows 也可以双击 `start.bat`。
 │       ├── MashangquWidget.kt      # 2×2 桌面小组件（待取数 + 菜鸟/多多快捷入口）
 │       ├── WidgetCache.kt         # 小组件数据缓存
 │       ├── ApiClient.kt           # API 客户端（HttpURLConnection）
+│       ├── UpdateChecker.kt        # App 内更新（查版本/下载/校验/调起安装）
 │       └── models.kt
 ├── data/                  # 运行数据（db.json / token.txt，自动生成）
 ├── test/                  # 自动化测试
@@ -246,6 +247,27 @@ cd android && gradle assembleDebug
 ```
 
 > 关于小米超级岛：官方接入需要企业开发者账号 + 应用上架 + 场景预审 + 设备白名单 + 灰度发布，个人项目无法通过审核，因此**本项目不提供超级岛功能**，改用桌面小组件满足「一眼看到待取数」的需求。
+
+### App 内更新
+
+改完代码、重新编译后，不用再传 APK 到手机：发布一次，手机在 App 里就能更新。
+
+```bash
+# 构建（版本号是构建时间，自动生成）
+cd android && gradle assembleDebug
+
+# 发布到本地更新目录（服务端读 data/apk/latest.json）
+cd .. && node tools/publish-apk.mjs --note "这次改了什么"
+```
+
+手机端：**我的 → 设置 → 检查更新**。启动时也会静默查一次，发现新版会在入口上标出版本号。
+下载完成后校验 SHA-256，再交给系统安装器；安卓要求你手动点一次「安装」，这一步无法省略。
+
+> 安装包**不需要口令**即可下载，放在 `data/apk/`（不进仓库、不在 `public/` 静态目录）。
+> 首次使用该功能需要手动安装一次带此功能的新 APK，之后即可在 App 内更新。
+> 安装包只保留最近 3 个版本，旧的自动清理。
+>
+> 实现细节与「改完代码后的操作清单」见 [技术文档/App内更新技术文档.md](技术文档/App内更新技术文档.md)。
 
 ---
 

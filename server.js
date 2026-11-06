@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { JsonStore } from './lib/store.js';
 import { parseSms, parseTextLines, buildCustomRule, applyCustomRules } from './lib/parser.js';
+import { isValidApkName, normalizeManifest } from './lib/update.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -42,6 +43,7 @@ const HOST = env.HOST || fileConfig.host || '::';
 const TOKEN = env.TOKEN || fileConfig.token || '';
 const DEFAULT_EXPIRY_DAYS = Number(env.EXPIRY_DAYS || fileConfig.expiryDays || 3);
 const DATA_DIR = env.DATA_DIR || fileConfig.dataDir || path.join(__dirname, 'data');
+const APK_DIR = path.join(DATA_DIR, 'apk');
 
 const store = new JsonStore(DATA_DIR).load();
 
@@ -492,6 +494,66 @@ route('POST', /^\/api\/sms$/, async (req, res, params, body, query) => {
   const pkg = store.addPackage({ ...parsed, source: 'sms' });
   console.log('[sms] 已收录取件码', pkg.code, '@', pkg.store || '未指定门店', 'from', parsed.platform || from);
   sendJSON(res, 200, { ok: true, item: packageDTO(pkg) });
+});
+
+// ---------- App 自更新 ----------
+// 安装包按需求不设口令门槛：只要连得上服务就能取版本信息与安装包。
+// 文件放在 data/apk（data/ 已在 .gitignore 内），不会混进 public 静态目录。
+
+function readLatestApk() {
+  const manifest = path.join(APK_DIR, 'latest.json');
+  if (!fs.existsSync(manifest)) return null;
+  try {
+    const latest = normalizeManifest(JSON.parse(fs.readFileSync(manifest, 'utf8')));
+    if (!latest) return null;
+    if (!fs.existsSync(path.join(APK_DIR, latest.file))) return null;
+    return latest;
+  } catch (e) {
+    console.error('[update] latest.json 解析失败:', e.message);
+    return null;
+  }
+}
+
+// 最新版本信息；未发布过时返回 ok:false（手机端当作"没有更新"处理）
+route('GET', /^\/api\/app\/latest$/, async (req, res) => {
+  const latest = readLatestApk();
+  if (!latest) return sendJSON(res, 200, { ok: false, reason: 'no-release' });
+  sendJSON(res, 200, {
+    ok: true,
+    ...latest,
+    // 相对地址：手机用当前配置的服务器地址拼，局域网/Tailscale 自动都对
+    url: '/api/app/apk/' + encodeURIComponent(latest.file),
+  });
+});
+
+// 下载安装包（二进制流式返回，避免把 6MB 整个读进内存）
+route('GET', /^\/api\/app\/apk\/([^/]+)$/, async (req, res, params) => {
+  const name = params[0];
+  if (!isValidApkName(name)) return sendJSON(res, 400, { error: 'bad name' });
+
+  const file = path.join(APK_DIR, name);
+  const rel = path.relative(APK_DIR, file);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    return sendJSON(res, 403, { error: 'forbidden' });
+  }
+
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (e) {
+    return sendJSON(res, 404, { error: 'not found' });
+  }
+  if (!stat.isFile()) return sendJSON(res, 404, { error: 'not found' });
+
+  res.writeHead(200, {
+    'Content-Type': 'application/vnd.android.package-archive',
+    'Content-Length': stat.size,
+    'Content-Disposition': 'attachment; filename="' + name + '"',
+    'Cache-Control': 'no-cache',
+  });
+  fs.createReadStream(file)
+    .on('error', () => res.destroy())
+    .pipe(res);
 });
 
 // ---------- 静态文件 ----------

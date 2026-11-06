@@ -264,7 +264,13 @@ function queueLength() { return readQueue().length; }
 const SETTINGS_KEY = 'msq_settings_v1';
 const RULES_KEY = 'msq_rules_v1';
 
-const DEFAULT_SETTINGS = { defaultExpiryDays: 3, reminderOn: false, reminderTime: '08:30' };
+const DEFAULT_SETTINGS = {
+  defaultExpiryDays: 3,
+  reminderOn: false,
+  reminderTime: '08:30',
+  /* 回到 App 时自动识别剪贴板里的取件码。默认开，可关 */
+  clipboardOn: true,
+};
 
 function readSettings() {
   try {
@@ -278,6 +284,198 @@ function readSettings() {
 function writeSettings(s) {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) { /* 忽略 */ }
   state.settings = { ...DEFAULT_SETTINGS, ...s };
+}
+
+/* ---------- 剪贴板自动识别 ---------- */
+
+/*
+ * 记住上次提示过的剪贴板内容。
+ *
+ * 同一段文本只提示一次 —— 用户从快递短信复制过来、
+ * 加完关掉 App、再打开时不会又弹一次。
+ * 换了一段新内容才算新的候选。
+ */
+const CLIP_SEEN_KEY = 'msq_clip_seen';
+
+/*
+ * 「已提示过」的判定基准必须和写入时完全一致。
+ *
+ * 之前写入时截断到 200 字，比较时却拿完整文本去比 ——
+ * 长短信永远不相等（每次都重复弹窗），
+ * 短短信相等（永久不再提示，用户以为功能坏了）。
+ * 现在两边都走同一个归一化函数。
+ */
+function clipSeenKey(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+function readClipSeen() {
+  try { return localStorage.getItem(CLIP_SEEN_KEY) || ''; } catch (e) { return ''; }
+}
+
+function writeClipSeen(text) {
+  try { localStorage.setItem(CLIP_SEEN_KEY, clipSeenKey(text)); } catch (e) { /* 忽略 */ }
+}
+
+/**
+ * 检查剪贴板，有可识别的新取件码就弹提示。
+ *
+ * 触发时机：App 回到前台（见 bindClipboardWatch）。
+ * 不轮询、不后台监听 —— Android 10+ 限制后台读剪贴板，硬做也不可靠。
+ *
+ * @param {boolean} manual 用户主动点击时为 true：忽略「已提示过」的记录
+ */
+function checkClipboard({ manual = false } = {}) {
+  const bridge = window.__MASHANGQU_NATIVE__;
+  /* 只有 App 外壳能读；浏览器里没有这个桥接，直接跳过 */
+  if (!bridge || typeof bridge.readClipboard !== 'function') return;
+
+  if (!manual && !state.settings.clipboardOn) return;
+
+  let text = '';
+  try { text = bridge.readClipboard() || ''; } catch (e) { return; }
+  if (!text.trim()) {
+    if (manual) toast('剪贴板是空的');
+    return;
+  }
+
+  /* 同一段内容不重复提示（基准与写入时一致） */
+  if (!manual && clipSeenKey(text) === readClipSeen()) return;
+
+  /*
+   * 先用解析器判断这段文本里有没有取件码。
+   *
+   * 两种情况要区分：
+   *   完整短信  → 解析器能提取门店/单号/快递公司
+   *   只有码    → 解析器认不出（缺上下文），但用户确实复制了取件码
+   *
+   * 后者不能直接放弃：从 App 里点「复制」拿到的就是纯取件码，
+   * 再回到 App 时应该能识别出来。用一个宽松的兜底正则匹配
+   * 「数字+连字符」形式的码（如 1-3-9984、4-2-2237）。
+   */
+  let results = [];
+  try { results = parseLocally(text) || []; } catch (e) { results = []; }
+  let found = results.filter((r) => r && r.ok && r.code);
+
+  if (!found.length) {
+    /* 兜底：整段文本就是一个取件码 */
+    const trimmed = text.trim();
+    if (/^[\d\-\s]{3,20}$/.test(trimmed)) {
+      found = [{
+        ok: true,
+        code: trimmed.replace(/\s+/g, ''),
+        store: '',
+        tracking: '',
+        carrier: '',
+        platform: '',
+        arrivedAt: '',
+        line: trimmed,
+      }];
+    }
+  }
+
+  if (!found.length) {
+    if (manual) toast('剪贴板里没识别到取件码');
+    return;
+  }
+
+  /*
+   * 去掉已经加过的（同取件码 + 同门店 + 同单号才算重复）。
+   * 全都加过就不用提示了。
+   */
+  const fresh = found.filter((r) => {
+    const dupe = findLocalDuplicate({ code: r.code, store: r.store, tracking: r.tracking });
+    return !dupe;
+  });
+
+  if (!fresh.length) {
+    if (manual) toast('识别到的取件码都已添加过');
+    return;
+  }
+
+  /*
+   * 只有真正要弹窗时才记「已提示」。
+   * 放在前面会导致：解析失败或全部重复时也记下来，
+   * 之后同一段内容就再也不会提示 —— 看起来就是功能失效。
+   */
+  writeClipSeen(text);
+
+  /* 让用户确认后再入库，不自动添加 */
+  showClipboardConfirm(fresh);
+}
+
+/**
+ * 弹「发现取件码」确认框。
+ *
+ * 不做自动添加：剪贴板里可能是很久以前复制的内容，
+ * 静默入库会让人莫名其妙多出记录。
+ */
+function showClipboardConfirm(items) {
+  const first = items[0];
+  const detail = items.length > 1
+    ? items.map((r) => r.code + (r.store ? ' ' + r.store : '')).join('\n')
+    : (first.store ? first.store + ' ' : '') + first.code;
+
+  uiConfirm(
+    '剪贴板里有 ' + items.length + ' 个取件码\n' + detail,
+    '发现取件码'
+  ).then((ok) => {
+    if (!ok) return;
+    addClipboardItems(items).catch((e) => toast('添加失败：' + e.message));
+  });
+}
+
+/** 把剪贴板识别结果批量入库 */
+async function addClipboardItems(items) {
+  const now = new Date().toISOString();
+  const DAY = 86400000;
+  const days = state.settings.defaultExpiryDays || 3;
+
+  /*
+   * 预生成临时 id 并写进提交体。
+   * 离线时它是本地记录的 id；联网后服务端返回真实 id，
+   * flushQueue 用 __localId 建立映射，保证后续改/删不会打到假 id。
+   */
+  const now0 = Date.now();
+  const prepared = items.map((r, i) => ({
+    store: r.store || '',
+    code: r.code,
+    carrier: r.carrier || '',
+    tracking: r.tracking || '',
+    platform: r.platform || '剪贴板',
+    arrivedAt: r.arrivedAt || now,
+    source: 'clipboard',
+    /* parseLocally 返回的原始行叫 line，不是 raw */
+    raw: r.line || r.raw || '',
+    __localId: 'clip_' + now0.toString(36) + i.toString(36) + Math.random().toString(36).slice(2, 5),
+  }));
+
+  /* 本地先插入：界面立刻出现，不等网络 */
+  for (const it of prepared) {
+    addItemLocally({
+      id: it.__localId,
+      store: it.store,
+      code: it.code,
+      carrier: it.carrier,
+      tracking: it.tracking,
+      platform: it.platform,
+      note: '',
+      photo: '',
+      status: 'pending',
+      createdAt: now,
+      arrivedAt: it.arrivedAt,
+      expiresAt: new Date(Date.now() + days * DAY).toISOString(),
+      source: 'clipboard',
+      raw: it.raw,
+      pendingId: true,
+    });
+  }
+
+  const r = await mutate('/packages/batch', 'POST', { items: prepared }, 'batch');
+
+  toast(prepared.length > 1
+    ? '已添加 ' + prepared.length + ' 个取件码' + (r.queued ? '（离线，联网后同步）' : '')
+    : '已添加 ' + prepared[0].code + (r.queued ? '（离线，联网后同步）' : ''));
 }
 
 function readRules() {
@@ -1389,9 +1587,12 @@ function renderList() {
 
 /*
  * 快递公司 → 卡片主题色 class。
- * 颜色在 style.css 里按「品牌色从磨砂玻璃后透出」实现，
- * 这里只负责把中文名映射到对应的 class 名。
- * 认不出的一律走 b-default（中性玻璃，不带品牌色）。
+ * 这里只负责把中文名映射到对应的 class 名，颜色在 style.css 里定义。
+ * 认不出的一律走 b-default（无任何主题色）。
+ *
+ * 注意「邮政」与「EMS」是同快递的不同写法：
+ *   解析器现在统一输出「邮政EMS」，但旧数据里可能存的是「邮政」或「EMS」，
+ *   三种写法都要映射到同一个 b-ems。
  */
 const CARRIER_CLASS = {
   '中通': 'b-zt',
@@ -1401,7 +1602,9 @@ const CARRIER_CLASS = {
   '顺丰': 'b-sf',
   '京东': 'b-jd',
   '邮政EMS': 'b-ems',
+  '邮政': 'b-ems',
   'EMS': 'b-ems',
+  'ems': 'b-ems',
   '极兔': 'b-jt',
   '德邦': 'b-db',
   '菜鸟': 'b-cn',
@@ -2687,6 +2890,20 @@ async function openSettings() {
   $('#setExpiry').value = state.settings.defaultExpiryDays || 3;
   renderRules();
   renderReminderSettings();
+  renderUpdateSettings();
+
+  /*
+   * 剪贴板识别：只在 App 外壳里可用。
+   * 浏览器没有 readClipboard 桥接，把那一段藏起来而不是留个点了没反应的开关。
+   */
+  const clipRow = $('#clipboardRow');
+  const clipActions = $('#btnClipboardCheck');
+  const clipBridge = window.__MASHANGQU_NATIVE__;
+  const clipSupported = !!(clipBridge && typeof clipBridge.readClipboard === 'function');
+
+  if (clipRow) clipRow.hidden = !clipSupported;
+  if (clipActions) clipActions.hidden = !clipSupported;
+  if ($('#setClipboardOn')) $('#setClipboardOn').checked = state.settings.clipboardOn !== false;
 
   // 「修改地址」只在 App 外壳内出现
   const editBtn = $('#btnEditServer');
@@ -2777,6 +2994,50 @@ function renderReminderSettings() {
 
   // 日历测试按钮只在日历通道开启时有意义
   if (calPreviewBtn) calPreviewBtn.hidden = !calOn;
+
+  /*
+   * 精确闹钟权限提示。
+   *
+   * 没有这个权限时 setExactAndAllowWhileIdle 会降级成
+   * setAndAllowWhileIdle，系统可以把提醒推迟几十分钟甚至更久，
+   * 用户看到的就是「有时候不提醒」。之前这个降级完全静默，
+   * 界面上看不出来，用户根本不知道要去开 —— 必须显式提示。
+   */
+  const exactRow = $('#exactAlarmRow');
+  if (exactRow) {
+    // 只在至少开了一个通道、且确实缺权限时提示，避免无谓打扰
+    const needExact = (notifyOn || calOn) && native && native.canExact === false;
+    exactRow.hidden = !needExact;
+  }
+}
+
+/**
+ * 回显「检查更新」入口。
+ *
+ * 只在 App 外壳里显示：浏览器版没有安装包可装。
+ * 原生侧启动时会静默查一次，结果存在原生里；这里只负责显示，
+ * 不重复发请求。
+ */
+function renderUpdateSettings() {
+  const row = $('#updateRow');
+  if (!row) return;
+
+  const bridge = window.__MASHANGQU_NATIVE__;
+  const canCheck = !!(bridge && typeof bridge.checkUpdate === 'function');
+  row.hidden = !canCheck;
+  if (!canCheck) return;
+
+  const hint = $('#updateHint');
+  if (!hint) return;
+  let info = null;
+  try {
+    info = bridge.getUpdateInfo ? JSON.parse(bridge.getUpdateInfo() || 'null') : null;
+  } catch (e) {
+    info = null;
+  }
+  hint.textContent = (info && info.versionName)
+    ? '发现新版本 ' + info.versionName + '，点右侧检查并安装'
+    : '从自己的服务器获取新版本安装包';
 }
 
 /**
@@ -3410,6 +3671,17 @@ function bindEvents() {
   $('#setNotifyOn').addEventListener('change', () => saveReminderSettings());
   $('#setReminderInterval').addEventListener('change', () => saveReminderSettings());
 
+  // 剪贴板自动识别：开关即存即生效；「从剪贴板读取」是手动触发，忽略已提示记录
+  $('#setClipboardOn').addEventListener('change', () => {
+    const s = { ...state.settings, clipboardOn: $('#setClipboardOn').checked };
+    writeSettings(s);
+    toast(s.clipboardOn ? '已开启剪贴板识别' : '已关闭剪贴板识别');
+  });
+  $('#btnClipboardCheck').addEventListener('click', () => {
+    closeSheets();
+    setTimeout(() => checkClipboard({ manual: true }), 300);
+  });
+
   // 时间用自绘滑动选择器，选完立即生效
   $('#btnPickStart').addEventListener('click', async () => {
     const cur = $('#btnPickStart').textContent.trim();
@@ -3425,6 +3697,38 @@ function bindEvents() {
     $('#btnPickEnd').textContent = v;
     saveReminderSettings();
   });
+
+  // 精确闹钟授权：跳到系统设置
+  $('#btnExactAlarm').addEventListener('click', () => {
+    const bridge = window.__MASHANGQU_NATIVE__;
+    if (!bridge || typeof bridge.openExactAlarmSettings !== 'function') {
+      toast('需要 Android App');
+      return;
+    }
+    try {
+      bridge.openExactAlarmSettings();
+      toast('请在系统设置里允许「闹钟和提醒」');
+    } catch (e) {
+      toast('打开设置失败：' + e.message);
+    }
+  });
+
+  // 检查更新（仅 App 外壳）：交给原生查版本、下载、调起安装
+  const btnCheckUpdate = $('#btnCheckUpdate');
+  if (btnCheckUpdate) {
+    btnCheckUpdate.addEventListener('click', () => {
+      const bridge = window.__MASHANGQU_NATIVE__;
+      if (!bridge || typeof bridge.checkUpdate !== 'function') {
+        toast('需要 Android App');
+        return;
+      }
+      try {
+        bridge.checkUpdate();
+      } catch (e) {
+        toast('检查更新失败：' + e.message);
+      }
+    });
+  }
 
   // 选择器：点「完成」确认，点遮罩取消
   $('#tpDone').addEventListener('click', () => closeTimePicker(true));
@@ -3656,7 +3960,40 @@ function registerSW() {
     Notification.requestPermission().catch(() => {});
   }
   startPolling();
+  bindClipboardWatch();
 })();
+
+/**
+ * 回到前台时检查一次剪贴板。
+ *
+ * 只在「App 从后台切回前台」这一刻检查，不做后台轮询：
+ *   Android 10+ 限制后台读剪贴板，硬轮询既不可靠也耗电。
+ *   用户复制取件码后打开 App，这正是需要的时机。
+ *
+ * 首次启动也查一次，覆盖「复制完直接打开 App」的情况。
+ */
+function bindClipboardWatch() {
+  /* 冷启动：等界面铺好再查，避免和首屏渲染抢时间 */
+  setTimeout(() => checkClipboard(), 1200);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    /* 从后台回来时，给系统一点时间把剪贴板刷新到最新 */
+    setTimeout(() => checkClipboard(), 400);
+  });
+
+  /*
+   * 兜底：上面的 visibilitychange 在 WebView 里并不总是触发
+   * （页面从未真正"隐藏"过、或 Activity 只是 onPause/onResume）。
+   * 用户从微信复制短信再切回来，很可能走不到那个事件。
+   *
+   * 原生层在 onResume 时会调 window.__MSQ_ON_RESUME__，
+   * 这里注册一个回调，两条路都覆盖。
+   */
+  window.__MSQ_ON_RESUME__ = () => {
+    setTimeout(() => checkClipboard(), 400);
+  };
+}
 
 /**
  * 一次完整的同步流程：探测 → 重放队列 → 拉取数据。
