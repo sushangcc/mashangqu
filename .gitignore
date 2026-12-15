@@ -1,43 +1,45 @@
-# 运行时数据（含口令）
+# ============ 运行时数据（含口令与个人快递信息）============
 data/
 data-test/
-
-# 本地配置（含口令）
 config.json
 
-# Android 默认服务配置（含 Tailscale 地址与口令）
+# ============ Android 本地配置（含真实服务地址与口令）============
 # 换机器时参考 DefaultConfig.kt.example 填自己的值
 android/app/src/main/java/com/mashangqu/app/DefaultConfig.kt
 
-# 测试依赖（jsdom 等，npm install --no-save 产物）
+# ============ 依赖与缓存 ============
 node_modules/
 .npm-cache/
-
-# 日志
-*.log
-
-# Tailscale 官方安装包本地备份（100MB，仅留本机，不入库）
-tools/*.apk
-
-# Gradle / Android 构建缓存（体积大，可由构建重新生成）
 .gradle-home/
 .android-home/
 android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android/.kotlin/
+android/.idea/
 
-# 本地预览与截图（设计过程中的中间产物）
+# ============ 构建产物 ============
+tools/*.apk
+
+# ============ 本地预览与截图（设计中间产物）============
 preview-*.html
 shot-*.png
 
-# DSH 会话存档（对话记录 + 附件，不属于项目源码）
+# ============ 本地项目副本（另一套完整拷贝，不属于源码）============
+本地版/
+
+# ============ DSH 会话存档 ============
 dsh-session-session-*/
 
-# 临时笔记 / 草稿
-search_notes.md
-
-# 含个人路径与本机信息，不推送
+# ============ 个人文档（含个人信息，不推送）============
+面试准备-码上取.md
 交接文档-UI升级.md
 简历项目经历.md
+search_notes.md
 TODO.md
+
+# ============ 系统与编辑器 ============
+.DS_Store
+Thumbs.db
+*.log

@@ -1209,7 +1209,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(0xFF6B7887.toInt())
         })
         val urlE = EditText(this).apply {
-            hint = "http://192.168.1.129:8000"
+            hint = "http://192.168.1.100:8000"
             setText(prefs.getString("base_url", ""))
             setPadding(0, dp(8), 0, dp(4))
         }
